@@ -4285,7 +4285,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 if (livechatUsesRealEmail(user) || livechatHasGoogleProvider(user)) {
                     try {
                         await user.getIdToken(true);
-                        const profile = (await db.ref('users/' + user.uid).once('value')).val();
+                        const profile = {username:(await db.ref('users/' + user.uid + '/username').once('value')).val()};
                         if (auth.currentUser?.uid !== user.uid) return;
                         if (!profile?.username) {
                             showGoogleUsernameSetup(user, ()=>window.location.reload());
@@ -4397,9 +4397,9 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     setTimeout(() => window.lcMaybeShowWelcomeTour?.(user), 1100);
                 };
 
-                db.ref('users/' + currentUser.uid).once('value').then(snap => {
+                Promise.all(['username','avatar'].map(field=>db.ref('users/' + user.uid + '/' + field).once('value'))).then(([nameSnap,avatarSnap]) => {
                     if(auth.currentUser?.uid!==user.uid||currentUser?.uid!==user.uid)return;
-                    const profile = snap.val();
+                    const profile = {username:nameSnap.val(),avatar:avatarSnap.val()};
                     if (profile) {
                         myUsername = profile.username || authFallbackName;
                         userNameCache[currentUser.uid] = myUsername;
