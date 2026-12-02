@@ -2397,6 +2397,13 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 <button type="button" class="admin-tab" onclick="if(isAdminAccount()){closeAdminHub();openGamesMenu();}">🎮 Manage games</button>
             </div>
             <div id="admin-pane-users">
+                <div style="border:1px solid var(--line,#ccc);border-radius:12px;padding:12px;margin-bottom:12px;">
+                    <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+                        <div><div style="font-size:12px;opacity:.75;">Total accounts (not banned or deleted)</div><strong id="admin-account-total" style="font-size:24px;">—</strong></div>
+                        <div><div style="font-size:12px;opacity:.75;">Online at least once · last 30 days</div><strong id="admin-account-monthly" style="font-size:24px;">—</strong></div>
+                        <div><div style="font-size:12px;opacity:.75">Peak connected · last 30 days</div><strong id="lc-peak-month" style="font-size:24px">—</strong></div><div><div style="font-size:12px;opacity:.75">Peak connected · all time</div><strong id="lc-peak-all" style="font-size:24px">—</strong></div><button class="btn-small" style="width:auto;margin:0;" onclick="loadAdminAccountMetrics()">Refresh</button>
+                    </div><div id="admin-account-metrics-note" style="font-size:11px;opacity:.75;margin-top:8px;" role="status">Loading account statistics…</div>
+                </div>
                 <div class="lc-global-announcement-card" style="border:1px solid var(--line,#ccc);border-radius:12px;padding:12px;margin-bottom:12px;">
                     <div style="font-weight:800;margin-bottom:4px;">📣 Site-wide announcement</div>
                     <p style="font-size:12px;opacity:.8;margin:0 0 10px;">Send to every signed-in account, including people who open LiveChat later. Each user dismisses it separately. Only one site-wide announcement is active at a time.</p>
@@ -3205,7 +3212,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 <button id="mobile-back-btn" onclick="closeMobileChat()">⬅ Back</button>
                 <div id="chat-header-avatar" class="chat-header-avatar hidden"></div>
                 <span id="chat-header-name" style="flex:1;">Select a friend to chat</span>
-                <button id="lc-server-quick-invite" type="button" class="call-header-btn hidden" onclick="lcOpenHeaderInvite()" title="Invite friends to this server" aria-label="Invite friends">✉ Invite</button>
+                <button id="lc-server-quick-invite" type="button" class="call-header-btn hidden" onclick="lcOpenHeaderInvite()" title="Invite friends to this server" aria-label="Invite friends"><span aria-hidden="true">✉</span></button>
                 <button id="msg-search-btn" class="call-header-btn hidden" onclick="toggleMessageSearch()" title="Search messages">🔍</button>
                 <button id="voice-call-btn" class="call-header-btn hidden" onclick="startCall('audio')" title="Voice call">📞</button>
                 <button id="video-call-btn" class="call-header-btn hidden" onclick="startCall('video')" title="Video call">📹</button>
@@ -4364,7 +4371,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     if (typeof livechatWatchOwnBan === 'function') livechatWatchOwnBan(user.uid);
                     if(typeof livechatClearBanBanner==='function')livechatClearBanBanner();
                     document.getElementById('auth-screen').classList.add('hidden');
-                    document.getElementById('app-screen').classList.remove('hidden');
+                    document.getElementById('app-screen').classList.remove('hidden');window.lcMaybeOpenHome?.();
                     const checkedEl = document.getElementById('auth-error');
                     if (checkedEl) checkedEl.textContent = '';
                     recordLoginIp(user.uid);
@@ -4451,6 +4458,10 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             // Read the authenticated username index and compare case-insensitively. Firebase Auth
             // email usernames are case-insensitive, so friend lookup should behave the same way.
             try {
+                if (!/[.#$\[\]/\x00-\x1f\x7f]/.test(wanted)) {
+                    const exact = await db.ref('usernames/'+wanted).once('value').catch(()=>null);
+                    if (exact?.exists()) return exact.val();
+                }
                 const snap = await db.ref('usernames').once('value');
                 const names = snap.val() || {};
                 for (const storedName in names) {
@@ -4806,7 +4817,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             const uid=currentUser.uid;
             db.ref('userProfiles/'+uid+'/avatarCrop').once('value').then(s=>{if(lcAvatarOwner(uid)&&!lcAvatarSaving)window.lcProfileMedia?.paintCover(prev,s.val())}).catch(()=>{});
             renderPresetGrid();document.getElementById('remove-avatar-btn').style.display=userAvatarCache[uid]?'block':'none';
-            lcAvatarStatus('');document.getElementById('profile-modal').classList.remove('hidden');lcRenderAvatarHistory(uid);
+            lcAvatarStatus('');document.getElementById('profile-modal').classList.remove('hidden');lcRenderAvatarHistory(uid);window.lcSocialProfileButton?.();
         }
         function openProfileModal(){lcOpenAvatarPicker()}
         function closeProfileModal(){if(!lcAvatarSaving)document.getElementById('profile-modal').classList.add('hidden')}
@@ -4876,14 +4887,17 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 for(const id of lcUnreadKnownChats()) {
                     if(lcUnreadWatchers.has(id))continue;
                     const ref=db.ref('chats/'+id).limitToLast(80);
+                    const sub={ref,cb:null,keys:null};lcUnreadWatchers.set(id,sub);
                     const cb=ref.on('value',snap=>{
                         if(!currentUser||currentUser.uid!==uid||generation!==lcUnreadGeneration)return;
                         let count=0;const marker=lcReadCursor[id]||'';
+                        const eligible=[];sub.keys=eligible;
                         // Existing chats may predate read checkpoints. With no legacy unread
                         // signal, treat the current history as an initial read baseline once.
                         if (!marker && !Number(lcUnreadLegacy[id]||0) && !impersonating) {
                             let baseline=''; snap.forEach(m=>{if(m.key>baseline)baseline=m.key});
                             if (baseline) {
+                                snap.forEach(m=>{const v=m.val();if(v&&v.sender!==uid&&!blockedData?.[v.sender]&&!v.unsent&&v.type!=='unsent'&&!(v.type==='system'&&(v.adminOnly||!['info','announce'].includes(v.sysKind)))&&isRenderableMessage(v))eligible.push(m.key);});
                                 lcSaveReadCursor(id,baseline);
                                 lcUnreadLoaded.add(id);
                                 return;
@@ -4892,7 +4906,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                         snap.forEach(m=>{
                             const v=m.val();
                             if(!v||v.sender===uid||blockedData?.[v.sender]||v.unsent||v.type==='unsent'||(v.type==='system'&&(v.adminOnly||!['info','announce'].includes(v.sysKind)))||!isRenderableMessage(v))return;
-                            if(m.key>marker)count++;
+                            eligible.push(m.key);if(m.key>marker)count++;
                             // Delivery acknowledgement only runs in recipient's real auth session.
                             // For DMs, even if they haven't opened this particular chat.
                             if(!impersonating && m.key>marker) acknowledgeDelivered(id,m.key,v);
@@ -4906,7 +4920,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                         }
                         lcUpdateUnreadUI();
                     },err=>console.warn('Unread history for '+id+' unavailable:',err));
-                    lcUnreadWatchers.set(id,{ref,cb});
+                    sub.cb=cb;
                 }
                 for(const [id,sub] of Array.from(lcUnreadWatchers)) {
                     if(!lcUnreadKnownChats().has(id)){
@@ -4940,17 +4954,16 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             lcUnreadCursorRef.on('value',snap=>{
                 if(!currentUser||currentUser.uid!==lcUnreadOwner)return;
                 const data=snap.val()||{};
-                Object.keys(data).forEach(id=>{const key=data[id]?.lastSeenKey;if(typeof key==='string' && (!lcReadCursor[id] || lcReadCursor[id]<key))lcReadCursor[id]=key});
-                lcScheduleUnreadSync();
-                // Existing message watcher projections must also refresh against new cursor.
-                for(const [id,sub] of lcUnreadWatchers){
-                    sub.ref.once('value').then(s=>{
-                        if(!currentUser||currentUser.uid!==lcUnreadOwner)return;
-                        let count=0;const marker=lcReadCursor[id]||'';
-                        s.forEach(m=>{const v=m.val();if(v&&v.sender!==currentUser.uid&&!v.unsent&&v.type!=='unsent'&&v.type!=='system'&&isRenderableMessage(v)&&m.key>marker)count++});
-                        lcUnreadDerived[id]=count;lcUnreadLoaded.add(id);lcUpdateUnreadUI();
-                    }).catch(()=>{});
+                let changed=false;
+                for(const id of Object.keys(data)){
+                    const key=data[id]?.lastSeenKey;
+                    if(typeof key!=='string'||(lcReadCursor[id]&&lcReadCursor[id]>=key))continue;
+                    lcReadCursor[id]=key;
+                    const sub=lcUnreadWatchers.get(id);
+                    if(sub?.keys){lcUnreadDerived[id]=sub.keys.filter(k=>k>key).length;lcUnreadLoaded.add(id);changed=true;}
                 }
+                lcScheduleUnreadSync();
+                if(changed)lcUpdateUnreadUI();
             },err=>console.warn('Unread cursor rules missing:',err));
             unreadRef = db.ref('unread/' + currentUser.uid);
             unreadRef.on('value', snap => {
@@ -5501,7 +5514,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     cust.style.display='none';
                 }
                 nameArea.appendChild(avatar);
-                nameArea.appendChild(nameSpan);
+                nameArea.appendChild(nameSpan);window.lcDecorateStreak?.(nameSpan,chatId);
                 if (lcIsPinnedConversation(friendUid)) {
                     const pin=document.createElement('span'); pin.textContent='📌';pin.title='Pinned conversation';pin.setAttribute('aria-label','Pinned conversation');pin.style.fontSize='12px';
                     nameArea.appendChild(pin);
@@ -6148,10 +6161,10 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         document.addEventListener('click',()=>setTimeout(lcRefreshHeaderInvite,80),true);
         // ---------- Invites ----------
         function sendServerInvite(groupId, targetUid, name, returnPromise) {
-            if (targetUid === currentUser.uid) return returnPromise ? Promise.resolve() : undefined;
+            if (targetUid === currentUser.uid) return returnPromise ? Promise.resolve(false) : undefined;
             const sd = serverData[groupId] || {};
-            if (sd.banned && sd.banned[targetUid]) { alert('That user is banned from this server.'); return returnPromise ? Promise.resolve() : undefined; }
-            if (sd.members && sd.members[targetUid]) return returnPromise ? Promise.resolve() : undefined;
+            if (sd.banned && sd.banned[targetUid]) { alert('That user is banned from this server.'); return returnPromise ? Promise.resolve(false) : undefined; }
+            if (sd.members && sd.members[targetUid]) return returnPromise ? Promise.resolve(false) : undefined;
             const p = db.ref(`groupInvites/${targetUid}/${groupId}`).set({
                 groupId, name: (name || (sd.name || 'a server')),
                 fromUid: currentUser.uid, fromName: myUsername,
@@ -6478,7 +6491,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if (shown === 0) list.innerHTML = '<p style="font-size:13px; opacity:.7;">No friends left to invite.</p>';
         }
 
-        function sendSelectedInvites() {
+        async function sendSelectedInvites() {
             const groupId = ctxTargetGroupId;
             const sd = serverData[groupId] || {};
             const role = getMyRole(groupId);
@@ -6489,9 +6502,9 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if (currentCount + picks.length > MAX_SERVER_MEMBERS) {
                 alert('That would exceed the ' + MAX_SERVER_MEMBERS + '-member limit.'); return;
             }
-            picks.forEach(cb => sendServerInvite(groupId, cb.value, sd.name));
-            alert('Invite' + (picks.length > 1 ? 's' : '') + ' sent!');
-            switchSettingsTab('members');
+            const ids=[...picks].map(cb=>cb.value);
+            if(window.lcInvitePending)return;window.lcInvitePending=true;
+            try{const results=await Promise.allSettled(ids.map(id=>sendServerInvite(groupId,id,sd.name,true)));const sent=results.filter(x=>x.status==='fulfilled'&&x.value!==false).length;showToast(sent+' invite(s) sent; '+(ids.length-sent)+' skipped or failed.');if(ctxTargetGroupId===groupId&&sent===ids.length)switchSettingsTab('members');}finally{window.lcInvitePending=false;}
         }
 
         function setMemberRole(groupId, uid, role) {
@@ -6968,9 +6981,9 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 renderMessage(key, optimistic);
             }
             showToast(mediaType === 'image' ? 'Sending photo…' : 'Sending…');
-            db.ref('chatMedia/' + chatId + '/' + key).set(base64Data)
-                .then(() => {if(currentUser?.uid!==target.uid||!!impersonating!==target.actingAs)throw Error('Account changed during upload.');return db.ref('chats/' + chatId + '/' + key).set(msgData);})
-                .then(() => { notify(); if(currentUser?.uid===target.uid){addStorageBytes(base64Data.length);lcNotifyPush(chatId,key);} })
+            // Commit the blob and its reference together. A rejected send must not leave an orphaned blob.
+            db.ref().update({['chatMedia/'+chatId+'/'+key]:base64Data,['chats/'+chatId+'/'+key]:msgData})
+                .then(() => { if(currentUser?.uid===target.uid && !!impersonating===target.actingAs){notify();addStorageBytes(base64Data.length);lcNotifyPush(chatId,key);if(!impersonating){window.lcSocialCount?.('messages');if(!chatId.startsWith('group_'))window.lcRecordStreak?.(chatId,key);}} })
                 .catch(err => {
                     const w = document.getElementById('msg-wrapper-' + key); if (w) w.remove();
                     if(currentChatData?.chatId===chatId)delete currentMessages[key];
@@ -6981,10 +6994,11 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         // In-memory cache of fetched/sent media blobs, keyed "chatId/messageKey", so scrolling
         // past a photo twice (or the sender's own optimistic copy) doesn't re-fetch it.
         let mediaCache = Object.create(null), lcMediaCacheChars=0;
+        let lcMediaGeneration=0;const lcMediaInFlight=new Map();
         function lcCacheMedia(key,value){
             if(typeof value!=='string')return;
             if(Object.hasOwn(mediaCache,key)){lcMediaCacheChars-=mediaCache[key].length;delete mediaCache[key];}
-            if(value.length>8*1024*1024)return;
+            if(value.length>9200000)return;
             while(lcMediaCacheChars+value.length>12*1024*1024||Object.keys(mediaCache).length>=32){const first=Object.keys(mediaCache)[0];if(!first)break;lcMediaCacheChars-=mediaCache[first].length;delete mediaCache[first];}
             mediaCache[key]=value;lcMediaCacheChars+=value.length;
         }
@@ -6997,17 +7011,25 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             queueMicrotask(()=>{for(const target of lcPendingMedia.keys())if(!target.isConnected){lcMediaObserver?.unobserve(target);lcPendingMedia.delete(target);}});
             lcPendingMedia.set(el,load);lcMediaObserver.observe(el);
         }
-        function lcClearMediaCache(){mediaCache=Object.create(null);lcMediaCacheChars=0;lcMediaObserver?.disconnect();lcMediaObserver=null;lcPendingMedia.clear();}
+        function lcClearMediaCache(){++lcMediaGeneration;lcMediaInFlight.clear();mediaCache=Object.create(null);lcMediaCacheChars=0;lcMediaObserver?.disconnect();lcMediaObserver=null;lcPendingMedia.clear();}
 
         function resolveMediaSrc(chatId, msg, cb) {
             if (!msg.mediaKey) { cb(msg.text || ''); return; } // old-format message: blob was already inline
             const cacheKey = chatId + '/' + msg.mediaKey;
             if (mediaCache[cacheKey]) { cb(mediaCache[cacheKey]); return; }
-            db.ref('chatMedia/' + chatId + '/' + msg.mediaKey).once('value').then(snap => {
-                const v = snap.val() || '';
-                if(currentChatData?.chatId===chatId)lcCacheMedia(cacheKey,v);
-                cb(v);
-            }).catch(err => { console.warn('Could not load media', err); cb(null); });
+            const uid=currentUser?.uid, generation=lcMediaGeneration;
+            if(!uid)return cb(null);
+            let request=lcMediaInFlight.get(cacheKey);
+            if(!request){
+                request=db.ref('chatMedia/' + chatId + '/' + msg.mediaKey).once('value').then(snap=>{
+                    const v=snap.val()||'';
+                    if(generation===lcMediaGeneration&&currentUser?.uid===uid&&currentChatData?.chatId===chatId)lcCacheMedia(cacheKey,v);
+                    return v;
+                },err=>{console.warn('Could not load media',err);return null;});
+                lcMediaInFlight.set(cacheKey,request);
+                request.finally(()=>{if(lcMediaInFlight.get(cacheKey)===request)lcMediaInFlight.delete(cacheKey);});
+            }
+            request.then(v=>{if(generation===lcMediaGeneration&&currentUser?.uid===uid)cb(v);});
         }
 
         // ==========================================
@@ -7213,7 +7235,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 gcState.localStream = stream;
                 startGroupCallHeartbeat();
                 showGroupCallScreen(groupName, gcState.type);
-                syncGcButtons();
+                syncGcButtons();window.lcSoundboardAttach?.();
                 if (monitor) {
                     // Silence our mic immediately so nobody hears the monitor.
                     stream.getAudioTracks().forEach(t => t.enabled = false);
@@ -7677,7 +7699,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         function cleanupGcState() {
             if (!gcState) return;
             if (typeof window.lcStopGroupScreenShare === 'function') window.lcStopGroupScreenShare();
-            const saved = gcState;
+            const saved = gcState;window.lcSoundboardDetach?.();
             gcState = null; // set to null first to prevent re-entry
             stopGroupRecording(); // finalize + upload the recording before the mic is released
             if (saved._aloneTimer) { clearTimeout(saved._aloneTimer); saved._aloneTimer = null; }
@@ -8006,7 +8028,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if (editContext && impersonating) { showToast('Editing old messages is unavailable in Login As.'); cancelReplyOrEdit(); return; }
             if (editContext) {
                 const editChat=currentChatData.chatId,editKey=editContext.key;
-                (currentChatData.isGroup&&(serverData[editChat]?.wordFilter?.enabled||serverData[editChat]?.spamGuard?.enabled)?lcFilteredSend(editChat,{text},editKey,true):db.ref(`chats/${editChat}/${editKey}`).update({text,edited:true})).catch(e=>showToast('Edit could not be saved: '+e.message));
+                (currentChatData.isGroup&&(serverData[editChat]?.wordFilter?.enabled||serverData[editChat]?.spamGuard?.enabled)?lcFilteredSend(editChat,{text},editKey,true):db.ref(`chats/${editChat}/${editKey}`).update({text,edited:true}).catch(e=>{if(editChat.startsWith('group_')&&!impersonating&&/permission.denied/i.test(String(e.code||e.message||e)))return lcFilteredSend(editChat,{text},editKey,true);throw e;})).catch(e=>showToast('Edit could not be saved: '+e.message));
                 cancelReplyOrEdit();
                 input.value = '';
                 return;
@@ -8056,7 +8078,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     bumpUnreadForCurrentChat(sentChat,sentUid);
                 }).catch(err => {
                     console.warn('Message send failed:', err);
-                    showToast(err?.message||'Message failed to send. Check your connection or Firebase rules.');
+                    showToast(err?.message||'Message failed to send. Check your connection or Firebase rules.');if(currentUser?.uid===sentUid&&currentChatData?.chatId===sentChat.chatId&&!input.value)input.value=text;
                 });
             }
             cancelReplyOrEdit();
@@ -8614,6 +8636,39 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         const ADMIN_USERNAME = 'grinchtaffy';
         const OWNER_UID = 'CZ6ABHvwZmUvk4eZIb4XwaeNl3Z2';
         let adminAllUsers = {};
+        let adminYoutubeGrants = null, adminMetricsEpoch = 0;
+        async function loadAdminAccountMetrics(){
+            if(!isAdminAccount()||impersonating)return;
+            const uid=currentUser.uid, epoch=++adminMetricsEpoch;
+            const total=document.getElementById('admin-account-total'), monthly=document.getElementById('admin-account-monthly'), note=document.getElementById('admin-account-metrics-note');
+            total.textContent=monthly.textContent='—';document.getElementById('lc-peak-all').textContent=document.getElementById('lc-peak-month').textContent='—';note.textContent='Loading account statistics…';
+            try{
+                const [names,deleted,bans,nameBans,presence,tools]=await Promise.all(['usernames','deletedAccounts','bans/uids','bans/usernames','presence','toolAccess'].map(path=>db.ref(path).once('value')));
+                if(epoch!==adminMetricsEpoch||currentUser?.uid!==uid||!isAdminAccount()||impersonating)return;
+                const gone=deleted.val()||{}, banned=bans.val()||{}, namedBans=nameBans.val()||{}, online=presence.val()||{}, now=Date.now();
+                const directory=names.val()||{}, isBanned=b=>!!b&&!(Number(b.expiresAt)>0&&Number(b.expiresAt)<=now&&b.permanent!==true);
+                const namedBlocked=new Set(Object.entries(directory).filter(([name])=>isBanned(namedBans[name])).map(([,id])=>id));
+                const ids=[...new Set(Object.values(directory).filter(v=>typeof v==='string'&&v))].filter(id=>!gone[id]&&!isBanned(banned[id])&&!namedBlocked.has(id));
+                const cutoff=now-30*86400000;
+                const active=ids.filter(id=>{const p=online[id];const at=Number(p?.lastOnlineAt||p?.updated||0);return at>=cutoff&&at<=now+300000;});
+                total.textContent=String(ids.length);monthly.textContent=String(active.length);
+                note.textContent='Unique eligible accounts; rolling 30 days. Older activity is estimated from saved presence timestamps. Refreshed '+new Date(now).toLocaleTimeString()+'.';
+                adminYoutubeGrants=tools.val()||{};renderAdminUsers();
+                db.ref('presencePeaks').once('value').then(s=>{if(epoch!==adminMetricsEpoch||currentUser?.uid!==uid||!isAdminAccount())return;const p=s.val();const a=document.getElementById('lc-peak-all'),m=document.getElementById('lc-peak-month');if(!p?.sampledAt){a.textContent=m.textContent='Not tracked yet';return;}const hours=Object.entries(p.hours||{}).filter(([k])=>Number(k)>=Math.floor(Date.now()/3600000)-719).map(([,v])=>Number(v)||0);a.textContent=String(p.allTime?.count??0);m.textContent=hours.length?String(Math.max(...hours)):'—';a.title='Tracked since '+new Date(p.since).toLocaleString();m.title='Five-minute samples; last sample '+new Date(p.sampledAt).toLocaleString();note.textContent+=' Peaks are sampled, not exact; tracking began '+new Date(p.since).toLocaleDateString()+'.';}).catch(()=>{if(epoch===adminMetricsEpoch){document.getElementById('lc-peak-all').textContent=document.getElementById('lc-peak-month').textContent='Unavailable';}});
+            }catch(e){if(epoch===adminMetricsEpoch){note.textContent='Could not load statistics: '+(e?.message||e);}}
+        }
+        async function adminToggleYoutube(uid,username,btn){
+            if(!isAdminAccount()||impersonating||isUserAdmin(uid)||!adminYoutubeGrants)return;
+            const enabled=adminYoutubeGrants[uid]?.youtube===false;
+            if(!confirm((enabled?'Restore':'Block')+' YouTube access for '+username+'?'))return;
+            btn.disabled=true;
+            try{
+                await db.ref('toolAccess/'+uid+'/youtube').set(enabled?null:false);
+                if(!adminYoutubeGrants[uid])adminYoutubeGrants[uid]={};
+                adminYoutubeGrants[uid].youtube=enabled?null:false;renderAdminUsers();
+                showToast(enabled?'YouTube access restored.':'YouTube access blocked.');
+            }catch(e){showToast('Could not update YouTube access: '+(e?.message||e));btn.disabled=false;}
+        }
         let adminsData = {};   // uid -> true, from the DB "admins" list (delegated admins)
         let impersonating = false, impersonatingName = '';
         let impersonationTargetUid = null;
@@ -8738,6 +8793,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if (!isAdminAccount()) return;
             document.getElementById('admin-modal').classList.remove('hidden');
             switchAdminTab('users');
+            adminYoutubeGrants=null;loadAdminAccountMetrics();window.lcHealthButton?.();
             const list = document.getElementById('admin-list');
             list.innerHTML = '<p style="font-size:13px;color:#7f8c8d;">Loading…</p>';
             loadAdminUsersSafely().catch(e => {
@@ -8998,6 +9054,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         }
         function closeAdminHub() {
             if(typeof lcBrowserStopRequestQueue==='function')lcBrowserStopRequestQueue();
+            if(typeof detachAdminServerMessages==='function')detachAdminServerMessages(false);
             document.getElementById('admin-modal').classList.add('hidden');
             // stop the live status listeners we attached for the users list
             for (const uid in adminStatusRefs) { try { adminStatusRefs[uid].ref.off('value', adminStatusRefs[uid].cb); } catch (e) {} }
@@ -9128,6 +9185,13 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     : (!canLoginAs ? 'Delegated admins cannot Login As the owner or another Admin Hub account.' : 'Temporarily view the app as ' + u.username);
                 if (canLoginAs) loginAs.addEventListener('click', () => loginAsUser(uid));
                 actions.appendChild(loginAs);
+                if(!privilegedTarget&&!isMe&&adminYoutubeGrants){
+                    const ytBtn=document.createElement('button');ytBtn.className='admin-imp';
+                    const blocked=adminYoutubeGrants[uid]?.youtube===false;
+                    ytBtn.textContent=blocked?'▶ Restore YouTube':'🚫 Block YouTube';
+                    ytBtn.title=blocked?'YouTube access is blocked':'YouTube access is allowed';
+                    ytBtn.onclick=()=>adminToggleYoutube(uid,u.username,ytBtn);actions.appendChild(ytBtn);
+                }
                 if(!isOwnerRow&&(isOwnerAccount()||!privilegedTarget)){const capBtn=document.createElement('button');capBtn.className='admin-imp';capBtn.textContent='🤖 AI limit';capBtn.onclick=()=>lcEditPersonalAiLimit(uid,u.username);actions.appendChild(capBtn);}
 
                 // Promote / demote admin — ONLY the owner can do this, and never on themselves/owner.
@@ -9686,7 +9750,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             unreadData = {};
             try { if (unreadRef) unreadRef.off(); } catch (e) {} unreadRef = null;
             const ocb = document.getElementById('online-count-badge'); if (ocb) { ocb.style.display='none'; ocb.textContent=''; }
-            try { detachAiAccessListeners(); } catch (e) {}
+            try { detachAiAccessListeners(); closeHomeworkAi(); } catch (e) {}
             aiAccessState = { enabled:true, userAllowed:false };
             aiCancelAll(); aiCurrentChatId = null; aiCurrentMessages = []; aiSessionProjects=[]; clearAiAttachments(); updateAiVisibility();
             blockedData = {};
@@ -10063,6 +10127,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             document.getElementById('insert-editor-title').innerText = cfg.emoji + ' ' + cfg.title;
             document.getElementById('insert-q-label').innerText = cfg.qLabel;
             document.getElementById('poll-question').value = '';
+            window.lcPollExtras?.(type);
             const itemsSection = document.getElementById('items-section');
             itemsSection.style.display = cfg.items ? '' : 'none';
             if (cfg.items) {
@@ -10138,6 +10203,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
 
         // ---- Poll ----
         function buildPollCard(msg, msgKey, interactive) {
+            if(msg.anonymous===true&&interactive&&msgKey&&window.lcAnonymousPollCard)return window.lcAnonymousPollCard(msg,msgKey);
             const card = cardBase(msg, '📊', 'Poll');
             const votes = msg.votes || {};
             const myVoteIndex = (currentUser && votes[currentUser.uid] !== undefined) ? votes[currentUser.uid] : -1;
@@ -10152,18 +10218,19 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 const p = document.createElement('span'); p.className = 'poll-pct'; p.innerText = total ? (pct + '% · ' + cnt) : '';
                 row.appendChild(lbl); row.appendChild(p);
                 opt.appendChild(fill); opt.appendChild(row);
-                if (interactive && msgKey) opt.addEventListener('click', () => votePoll(msgKey, i));
+                if (interactive && msgKey && (!msg.pollEndsAt||msg.pollEndsAt>presenceNow())) opt.addEventListener('click', () => votePoll(msgKey, i));
                 card.appendChild(opt);
             });
             const foot = document.createElement('div'); foot.className = 'poll-foot';
-            foot.innerText = total + ' vote' + (total !== 1 ? 's' : '') + (interactive ? ' · tap to vote' : '');
+            foot.innerText = total + ' vote' + (total !== 1 ? 's' : '') + (msg.pollEndsAt ? (msg.pollEndsAt<=presenceNow()?' · Closed':' · Closes '+new Date(msg.pollEndsAt).toLocaleString()) : '') + (interactive&&(!msg.pollEndsAt||msg.pollEndsAt>presenceNow()) ? ' · tap to vote' : '');
             card.appendChild(foot);
             return card;
         }
         function votePoll(msgKey, index) {
             if (!currentChatData) return;
+            const msg=currentMessages[msgKey];if(msg?.anonymous||msg?.pollEndsAt&&msg.pollEndsAt<=presenceNow())return showToast('This poll is closed or requires private voting.');
             const ref = db.ref(`chats/${currentChatData.chatId}/${msgKey}/votes/${currentUser.uid}`);
-            ref.once('value').then(snap => { if (snap.val() === index) ref.remove(); else ref.set(index); });
+            ref.transaction(v=>v===index?null:index).catch(e=>showToast(e.message||'Could not vote.'));
         }
 
         // ---- Checklist ----
@@ -10263,15 +10330,13 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             const items = pollChoices.map(c => c.trim()).filter(Boolean);
             const base = { sender: currentUser.uid, senderName: myUsername, bgColor: pollBg, question: q, timestamp: firebase.database.ServerValue.TIMESTAMP };
             let msg;
-            if (insertType === 'poll') { if (items.length < 2) { showToast('Add at least 2 choices.'); return; } msg = Object.assign({ type: 'poll', choices: items, votes: {} }, base); }
+            if (insertType === 'poll') { if (items.length < 2) { showToast('Add at least 2 choices.'); return; } msg = Object.assign({ type: 'poll', choices: items, votes: {} }, base, window.lcPollOptions?.()||{}); }
             else if (insertType === 'checklist') { if (items.length < 1) { showToast('Add at least 1 item.'); return; } msg = Object.assign({ type: 'checklist', choices: items, done: {} }, base); }
             else if (insertType === 'rating') { msg = Object.assign({ type: 'rating', ratings: {} }, base); }
             else if (insertType === 'rsvp') { msg = Object.assign({ type: 'rsvp', responses: {} }, base); }
             if (currentChatData && currentChatData.chatId === groupId) msg = decorateAdminServerMessage(msg);
-            db.ref('chats/' + groupId).push(msg);
-            const sd = serverData[groupId]; if (sd) bumpUnread(groupId, Object.keys(sd.members || {}));
-            closePollEditor();
-            showToast('Posted!');
+            if(window.lcPollPosting)return;window.lcPollPosting=true;const sender=currentUser.uid;
+            pushChatMessage(groupId,msg).then(()=>{if(currentUser?.uid!==sender)return;const sd=serverData[groupId];if(sd)bumpUnread(groupId,Object.keys(sd.members||{}));else if(currentChatData?.chatId===groupId&&!currentChatData.isGroup)bumpUnread(groupId,[currentChatData.uid]);closePollEditor();showToast('Posted!');}).catch(e=>showToast(e.message||'Could not post.')).finally(()=>window.lcPollPosting=false);
         }
         function postPoll() { postInsert(); }  // alias
 
@@ -10450,7 +10515,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         function pushChatMessage(chatId, msg) {
             if (!firebaseReady || !currentUser || !chatId) return Promise.reject(new Error('No chat'));
             if (currentChatData && currentChatData.chatId === chatId) msg = decorateAdminServerMessage(msg);
-            if((serverData[chatId]?.wordFilter?.enabled||serverData[chatId]?.spamGuard?.enabled)&&msg.type==='text'&&!impersonating&&!msg.adminActedByUid){return lcFilteredSend(chatId,msg).then(()=>refreshMyPresence());}
+            if((serverData[chatId]?.wordFilter?.enabled||serverData[chatId]?.spamGuard?.enabled)&&msg.type==='text'&&!impersonating){return lcFilteredSend(chatId,msg).then(result=>{refreshMyPresence();return result;});}
             // A successful chat interaction should also wake a stalled presence session.
             if(!impersonating)refreshMyPresence();
             const ref = db.ref('chats/' + chatId).push();
@@ -10477,10 +10542,11 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 };
                 return db.ref().update(updates);
             })() : ref.set(msg);
-            return save.then(result=>{if(!impersonating){refreshMyPresence();lcNotifyPush(chatId,key);}return result;}).catch(err => {
+            return save.then(result=>{if(!impersonating){refreshMyPresence();lcNotifyPush(chatId,key);if(msg.sender===currentUser?.uid){window.lcSocialCount?.('messages');if(!chatId.startsWith('group_')&&['text','image','audio','file'].includes(msg.type))window.lcRecordStreak?.(chatId,key);}}return result;}).catch(err => {
                 const w = key && document.getElementById('msg-wrapper-' + key);
                 if (w) w.remove();
                 if (key) delete currentMessages[key];
+                if(!impersonating&&msg.type==='text'&&(serverData[chatId]||chatId.startsWith('group_'))&&/permission.denied/i.test(String(err.code||err.message||err)))return lcFilteredSend(chatId,msg);
                 throw err;
             });
         }
@@ -10563,6 +10629,8 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         let myPresenceSessionRef=null, myPresenceTimer=null, myLastActivityAt=Date.now();
         let mySessionUid=null, myPresenceConnected=false, myPresenceConnectionEpoch=0;
         let myPresenceRegistration=null, myPresenceWrite=null, myPresenceOffsetCb=null, presenceClockOffset=0;
+        let lcPresenceLast=null;
+        const LC_PRESENCE_MIN_REFRESH_MS=40000;
         function presenceNow(){return Date.now()+presenceClockOffset;}
         function presenceOwnSessionValid(uid,epoch){return !impersonating && firebaseReady && currentUser?.uid===uid && mySessionUid===uid && myPresenceConnected && myPresenceConnectionEpoch===epoch;}
         function presOf(uid) {
@@ -10652,7 +10720,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if(myPresenceTimer){clearInterval(myPresenceTimer);myPresenceTimer=null;}
             if(_connectedCb){try{db.ref('.info/connected').off('value',_connectedCb);}catch(_){} _connectedCb=null;}
             if(myPresenceOffsetCb){try{db.ref('.info/serverTimeOffset').off('value',myPresenceOffsetCb);}catch(_){} myPresenceOffsetCb=null;}
-            presenceClockOffset=0;myPresenceRegistration=null;myPresenceWrite=null;
+            presenceClockOffset=0;myPresenceRegistration=null;myPresenceWrite=null;lcPresenceLast=null;
             myPresenceConnectionEpoch++;
             if(myPresenceSessionRef){const ref=myPresenceSessionRef;myPresenceSessionRef=null;
                 // Don't cancel a pending onDisconnect before a successful removal.
@@ -10678,10 +10746,12 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 try{
                     await ref.onDisconnect().remove();
                     if(!presenceOwnSessionValid(uid,epoch))return false;
-                    await ref.set({activity:myActivity(),startedAt:firebase.database.ServerValue.TIMESTAMP,updated:firebase.database.ServerValue.TIMESTAMP});
+                    const activity=myActivity(), sentAt=performance.now();
+                    await ref.set({activity,startedAt:firebase.database.ServerValue.TIMESTAMP,updated:firebase.database.ServerValue.TIMESTAMP});
                     if(!presenceOwnSessionValid(uid,epoch)){ref.remove().catch(()=>{});return false;}
-                    myPresenceSessionRef=ref;
-                    writeMyPresence();updateMyStatusPill();return true;
+                    myPresenceSessionRef=ref;lcPresenceLast={ref,activity,at:sentAt};
+                    writeMyPresence();updateMyStatusPill();
+                    if(myActivity()!==activity)writePresenceSession();return true;
                 }catch(e){ref.remove().catch(()=>{});console.warn('Presence session registration failed; will retry:',e);return false;}
             })();
             myPresenceRegistration=task;
@@ -10693,13 +10763,15 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if(!uid||!presenceOwnSessionValid(uid,epoch))return;
             if(!myPresenceSessionRef){ensureMyPresenceSession();return;}
             if(myPresenceWrite)return;
-            const ref=myPresenceSessionRef;
-            const task=ref.update({activity:myActivity(),updated:firebase.database.ServerValue.TIMESTAMP});
+            const ref=myPresenceSessionRef,activity=myActivity(),at=performance.now();
+            if(lcPresenceLast?.ref===ref && lcPresenceLast.activity===activity && at-lcPresenceLast.at<LC_PRESENCE_MIN_REFRESH_MS)return;
+            let succeeded=false;
+            const task=ref.update({activity,updated:firebase.database.ServerValue.TIMESTAMP});
             myPresenceWrite=task;
-            task.then(()=>{if(presenceOwnSessionValid(uid,epoch)){writeMyPresence();updateMyStatusPill();}},e=>{
+            task.then(()=>{if(presenceOwnSessionValid(uid,epoch)&&myPresenceSessionRef===ref){lcPresenceLast={ref,activity,at};succeeded=true;writeMyPresence();updateMyStatusPill();}},e=>{
                 console.warn('Presence heartbeat failed; will retry:',e);
                 // Keep the existing onDisconnect registration; next heartbeat retries.
-            }).finally(()=>{if(myPresenceWrite===task)myPresenceWrite=null;});
+            }).finally(()=>{if(myPresenceWrite===task){myPresenceWrite=null;if(succeeded&&myActivity()!==activity)writePresenceSession();}});
         }
         // Real connection truth (used for receipts & call ring hints)
         function isOnline(uid) { return !!presOf(uid).online; }
@@ -10775,7 +10847,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             // reconnects and logins — otherwise a saved "sleep"/"dnd" would get wiped.
             const payload = Object.assign({
                 online: true, activity: myActivity(),
-                updated: firebase.database.ServerValue.TIMESTAMP, sessionAware: true
+                updated: firebase.database.ServerValue.TIMESTAMP, lastOnlineAt: firebase.database.ServerValue.TIMESTAMP, sessionAware: true
             }, extra || {});
             ref.update(payload).catch(e=>console.warn('Presence status update failed:',e));
         }
@@ -10796,7 +10868,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 if(!currentUser||currentUser.uid!==uid||impersonating)return;
                 if(next===myPresenceConnected){if(next)writePresenceSession();return;}
                 ++myPresenceConnectionEpoch;
-                myPresenceConnected=next;myPresenceRegistration=null;myPresenceWrite=null;
+                myPresenceConnected=next;myPresenceRegistration=null;myPresenceWrite=null;lcPresenceLast=null;
                 const oldRef=myPresenceSessionRef;myPresenceSessionRef=null;
                 if(!next)return; // onDisconnect handles the previous session.
                 if(oldRef)oldRef.remove().catch(()=>{});
@@ -10838,7 +10910,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             detachPins();
             detachAdminProxyChatListeners();
             detachBlockedByOtherWatch();
-            currentChatData = null;
+            currentChatData = null;window.lcShowStreak?.('');
             window.lcPlus?.refreshTagControls();
             applyMuteState();
         }
@@ -10925,7 +10997,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             lastRenderedMsgDate = null;
 
             const chatId = chatIdFor(friendUid);
-            currentChatData = { uid: friendUid, username: originalUsername, chatId: chatId };
+            currentChatData = { uid: friendUid, username: originalUsername, chatId: chatId };window.lcShowStreak?.(chatId);
             lcListenGroupReceipts(null);
             lcScheduleUnreadSync();
             if (typeof livechatWatchContactBan === 'function') livechatWatchContactBan(friendUid);
@@ -10967,7 +11039,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if(adminOverride&&isAdminAccount())return lcOpenGroupChatCore(groupId,groupName,adminOverride);
             return lcServerEntry(groupId,s=>{if(!s.members?.[currentUser.uid])throw Error('You are not a member.');return lcOpenGroupChatCore(groupId,groupName,adminOverride);});
         }
-        function lcOpenGroupChatCore(groupId, groupName, adminOverride = false) {
+        function lcOpenGroupChatCore(groupId, groupName, adminOverride = false) {window.lcShowStreak?.('');
             const slash=document.getElementById('lc-slash-suggest');if(slash)slash.hidden=true;
             if (currentChatData && firebaseReady) db.ref(`typing/${currentChatData.chatId}/${currentUser.uid}`).remove();
             if (currentTypingRef) { currentTypingRef.off(); currentTypingRef = null; }
@@ -11246,13 +11318,13 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     } else {
                         img.src = msg.text; // old-format message, blob was already inline
                     }
-                    img.addEventListener('click', () => resolveMediaSrc(currentChatData.chatId, msg, src => { if (src) openImageLightbox(src); }));
+                    const imageChat=currentChatData.chatId;img.addEventListener('click', () => resolveMediaSrc(imageChat, msg, src => { if (src) openImageLightbox(src); }));
                     // Right-click / long-press falls through to the message menu (which has Download).
                     bubble.appendChild(img);
                 } else if (msg.type === 'audio') {
                     const au = document.createElement('audio');
                     au.controls = true; au.preload='none';au.className = 'audio-player';
-                    if (msg.mediaKey) resolveMediaSrc(currentChatData.chatId, msg, src => { if (src) au.src = src; });
+                    if (msg.mediaKey) {const mediaChat=currentChatData.chatId;lcLazyMedia(au,()=>resolveMediaSrc(mediaChat,msg,src=>{if(src&&au.isConnected)au.src=src;}));}
                     else au.src = msg.text;
                     bubble.appendChild(au);
                 } else if (msg.type === 'file') {
@@ -11265,14 +11337,16 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     const icon = getFileIcon(meta.name || '');
                     const sizeStr = meta.size ? formatFileSize(meta.size) : '';
                     attach.innerHTML = `<span class="file-attachment-icon">${icon}</span><div class="file-attachment-info"><div class="file-attachment-name">${escapeHtml(meta.name || 'File')}</div>${sizeStr ? `<div class="file-attachment-size">${sizeStr}</div>` : ''}</div><span class="file-download-btn">⬇️</span>`;
+                    const attachmentChat=currentChatData.chatId;
                     attach.addEventListener('click', (e) => {
                         e.preventDefault();
-                        resolveMediaSrc(currentChatData.chatId, msg, src => {
+                        resolveMediaSrc(attachmentChat, msg, src => {
                             if (!src) { showToast('Could not load that file.'); return; }
                             const a = document.createElement('a'); a.href = src; a.download = meta.name || 'file'; a.click();
                         });
                     });
                     bubble.appendChild(attach);
+                    if(/^video\/(mp4|webm|ogg|quicktime|x-m4v)$/i.test(meta.type||meta.mime||'')||/\.(mp4|webm|ogv|mov|m4v)$/i.test(meta.name||'')){const chat=currentChatData.chatId;const b=lcAppBtn('▶ Play video',()=>resolveMediaSrc(chat,msg,src=>{if(src)window.lcVideoPlayer?.(src,meta.name);else showToast('Video unavailable.');}));bubble.appendChild(b);}
                 } else {
                     const url = firstUrl(msg.text);
                     if (url) {
@@ -12441,7 +12515,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         // Only Firebase-authorized admins may bypass the global pause.
         // A direct youtube.com visit is outside this website's control.
         async function livechatYouTubePlaybackAllowed(){
-            if (typeof lcToolEnabled !== 'function' || !lcToolEnabled('youtube')) throw new Error('YouTube is unavailable while signed out.');
+            if (typeof lcToolEnabled !== 'function' || !lcToolEnabled('youtube')) throw new Error('YouTube access is unavailable for this account.');
             if(typeof isAdminAccount==='function' && isAdminAccount())return true;
             if(!db || !auth?.currentUser)throw new Error('Sign in to LiveChat to use YouTube.');
             try{
@@ -12463,7 +12537,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             if(!modal || modal.classList.contains('hidden') || !modal.querySelector('iframe'))return;
             try{await livechatYouTubePlaybackAllowed();}
             catch(err){
-                if(ytGlobalRequestsPaused && !modal.classList.contains('hidden')){
+                if((ytGlobalRequestsPaused || !lcToolEnabled('youtube')) && !modal.classList.contains('hidden')){
                     closeYouTubeFullscreen();
                     showToast('YouTube playback paused for non-admin accounts.');
                 }
@@ -12733,6 +12807,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         }
         function saveLocalYouTubeWatch(v){
             if(!v||!v.id) return;
+            window.lcSocialCount?.('videos',v.id);
             const item={id:v.id,title:v.title||'',channel:v.channel||'',channelId:v.channelId||'',thumb:v.thumb||'',durationSec:Number(v.durationSec||0),watchedAt:Date.now()};
             try{
                 let h=getLocalYouTubeHistory().filter(x=>x&&x.id!==v.id);
@@ -13741,7 +13816,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 // NOTE: do NOT say "Connected" here — tracks arrive before the media path opens.
             };
             // "Connected" is reported ONLY when the connection actually opens.
-            const markConnected = () => { stopRingback(); setCallStatus('Connected'); clearReconnectTimers(); if (currentCall && !currentCall.connectedAt) currentCall.connectedAt = Date.now(); maybeStartCallRecording(); reportCallPath(pc); };
+            const markConnected = () => { window.lcSoundboardAttach?.();stopRingback(); setCallStatus('Connected'); clearReconnectTimers(); if (currentCall && !currentCall.connectedAt) currentCall.connectedAt = Date.now(); maybeStartCallRecording(); reportCallPath(pc); };
             pc.onconnectionstatechange = () => {
                 if (!pc) return;
                 const st = pc.connectionState;
@@ -13835,20 +13910,25 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         }
         async function attemptIceRestart() {
             if (!pc || !currentCall || currentCall.role !== 'caller') return; // caller drives renegotiation
-            if (pc.signalingState !== 'stable') return; // a negotiation is already in flight
+            if (pc.signalingState !== 'stable'||pc._lcRestartBusy) return; // a negotiation is already in flight
+            const peer=pc,call=currentCall;peer._lcRestartBusy=true;
             try {
                 setCallStatus('Reconnecting…');
                 if (TURN_RELAY_ENABLED && !pc._meteredTurnReady) {
-                    const ready = await enableTurnForPeer(pc);
-                    if (ready) await currentCall.nodeRef.update({ turnFallback: true });
+                    const ready = await enableTurnForPeer(peer);
+                    if(pc!==peer||currentCall!==call)return;
+                    if (ready) await call.nodeRef.update({ turnFallback: true });
                 }
-                const offer = await pc.createOffer({ iceRestart: true });
-                await pc.setLocalDescription(offer);
+                if(pc!==peer||currentCall!==call)return;
+                const offer = await peer.createOffer({ iceRestart: true });
+                if(pc!==peer||currentCall!==call)return;
+                await peer.setLocalDescription(offer);
+                if(pc!==peer||currentCall!==call)return;
                 currentCall.renegId = (currentCall.renegId || 0) + 1;
                 localCandReady = false; localCandQueue = [];
                 await currentCall.nodeRef.update({ offer: { type: offer.type, sdp: offer.sdp }, reneg: currentCall.renegId });
                 flushLocalCandidates();
-            } catch (e) { console.warn('ICE restart failed', e); }
+            } catch (e) { console.warn('ICE restart failed', e); } finally {peer._lcRestartBusy=false;if(pc===peer&&currentCall===call&&!isPcConnected()&&!reconnectTimer)scheduleReconnect();}
         }
         // Callee: watch our own call node for a fresh (renegotiation) offer and re-answer.
         async function calleeRenegHandler(snap) {
@@ -14453,7 +14533,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                     if (currentCall.candRef && currentCall.candCb) currentCall.candRef.off('child_added', currentCall.candCb);
                 }
                 pendingRemoteCandidates = [];
-                stopOneCallHeartbeat(true);
+                stopOneCallHeartbeat(true);window.lcSoundboardDetach?.();
                 currentCall = null;
                 detachCallAux();
                 clearMyAfkLocal();
@@ -16633,10 +16713,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             const nameEl = document.getElementById('games-grant-name');
             const uname = (nameEl.value || '').trim().toLowerCase();
             if (!uname) return;
-            db.ref('usernames').once('value').then(snap => {
-                const names = snap.val() || {};
-                let foundUid = null;
-                for (const name in names) if ((name || '').toLowerCase() === uname) { foundUid = names[name]; break; }
+            resolveUsernameUid(uname).then(foundUid => {
                 if (!foundUid) { showToast('No user called ' + uname); return; }
                 db.ref('gamesAccess/' + foundUid).set(on ? true : null)
                     .then(() => { showToast(on ? (uname + ' can now play games 🎮') : (uname + ' had game access removed')); nameEl.value = ''; })
@@ -16765,7 +16842,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
                 const title = document.createElement('div'); title.className = 'g-title'; title.textContent = g.title;
                 card.append(thumb,title);
                 if (tabUrl) {
-                    card.href = tabUrl; card.target = '_blank'; card.rel = 'noopener noreferrer';
+                    card.href = tabUrl; card.target = '_blank'; card.rel = 'noopener noreferrer';card.addEventListener('click',()=>window.lcRecentGame?.(g.title));
                     const mode = document.createElement('div'); mode.className = 'g-mode'; mode.textContent = '↗ Opens in new tab'; card.appendChild(mode);
                 } else {
                     card.tabIndex = 0; card.setAttribute('role','button');
@@ -16800,7 +16877,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
             const stage = document.getElementById('game-stage');
             if (currentCleanup) { try { currentCleanup(); } catch (e) {} currentCleanup = null; }
             stage.innerHTML = '';
-            document.getElementById('gp-title').textContent = g.title;
+            document.getElementById('gp-title').textContent = g.title;window.lcRecentGame?.(g.title);
             document.getElementById('game-player').classList.add('show');
             applyUiScale();
             if(g.sharedId){
@@ -18021,7 +18098,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
     let aiCurrentChatId = null;
     let aiCurrentMessages = [];
     let aiAttachments = []; // images, small text, or indexed large local projects
-    let aiChatListRef = null, aiConfigRef = null;
+    let aiChatListRef = null, aiConfigRef = null, lcAiListUid='';
     // The Worker is the authority for AI use and model restrictions.
     // The client listens to public appConfig only to match the displayed controls.
     let aiAccessState = { enabled:true, configLoaded:false, allowModelSwitch:false, userDailyLimit:10 };
@@ -18075,7 +18152,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
         updateAiVisibility();
         attachAiChatList();refreshAiUsage();if(!aiCurrentChatId)newAiChat(false);setTimeout(()=>document.getElementById('ai-input')?.focus(),40);
     }
-    function closeHomeworkAi(){const ws=document.getElementById('ai-workspace');if(ws){ws.classList.add('hidden');ws.classList.remove('show-history');}}
+    function closeHomeworkAi(){const ws=document.getElementById('ai-workspace');if(ws){ws.classList.add('hidden');ws.classList.remove('show-history');}if(aiChatListRef){try{aiChatListRef.off();}catch(e){}aiChatListRef=null;}}
     function newAiChat(focus=true){
         ++aiNavVersion; aiNavTarget=null; aiCurrentChatId=null;aiCurrentMessages=[];aiSessionProjects=[];clearAiAttachments();
         const t=document.getElementById('ai-current-title');if(t)t.textContent='New chat';renderAiMessages();renderAiChatListActive();
@@ -18339,7 +18416,7 @@ body:has(#lc-livechat-legal-footer){height:calc(var(--app-height,100dvh) - 29px)
     function showAiThinking(stage='Searching live web + thinking…'){const box=document.getElementById('ai-messages');if(!box)return;hideAiThinking();const r=document.createElement('div');r.id='ai-thinking-row';r.className='ai-msg-row assistant ai-thinking-row';r.innerHTML='<div class="ai-avatar">AI</div><div class="ai-bubble"><span class="ai-thinking-dots"><i></i><i></i><i></i></span><div class="ai-status-line">'+escapeAiHtml(stage)+'</div></div>';box.appendChild(r);box.scrollTop=box.scrollHeight;}
     function hideAiThinking(){document.getElementById('ai-thinking-row')?.remove();}
 
-    function attachAiChatList(){if(aiChatListRef){try{aiChatListRef.off();}catch(e){}}if(!currentUser)return;const uid=currentUser.uid;aiChatListRef=db.ref('aiChats/'+uid);aiChatListRef.on('value',s=>{if(!currentUser||currentUser.uid!==uid)return;const all=s.val()||{};const rows=Object.entries(all).map(([id,v])=>({id,...(v||{})})).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));renderAiChatList(rows);if(aiCurrentChatId&&aiNavTarget===aiCurrentChatId&&all[aiCurrentChatId]){const msgs=all[aiCurrentChatId].messages||{},next=Object.entries(msgs).map(([k,v])=>({id:k,...(v||{})})).sort((a,b)=>(a.timestamp||0)-(b.timestamp||0));if(next.map(x=>x.id).join(',')!==aiCurrentMessages.map(x=>x.id).join(',')){aiCurrentMessages=next;renderAiMessages();}}aiSyncJobUI();});}
+    function attachAiChatList(){if(!currentUser)return;const uid=currentUser.uid;if(aiChatListRef&&lcAiListUid===uid)return;if(aiChatListRef){try{aiChatListRef.off();}catch(e){}}lcAiListUid=uid;aiChatListRef=db.ref('aiChats/'+uid);aiChatListRef.on('value',s=>{if(!currentUser||currentUser.uid!==uid)return;const all=s.val()||{};const rows=Object.entries(all).map(([id,v])=>({id,...(v||{})})).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));renderAiChatList(rows);if(aiCurrentChatId&&aiNavTarget===aiCurrentChatId&&all[aiCurrentChatId]){const msgs=all[aiCurrentChatId].messages||{},next=Object.entries(msgs).map(([k,v])=>({id:k,...(v||{})})).sort((a,b)=>(a.timestamp||0)-(b.timestamp||0));if(next.map(x=>x.id).join(',')!==aiCurrentMessages.map(x=>x.id).join(',')){aiCurrentMessages=next;renderAiMessages();}}aiSyncJobUI();},e=>{if(lcAiListUid===uid){aiChatListRef=null;lcAiListUid='';}console.warn('AI history listener:',e);});}
     function renderAiChatList(rows){const box=document.getElementById('ai-chat-list');if(!box)return;box.innerHTML='';if(!rows.length){box.innerHTML='<div style="padding:12px;color:#a1a1aa;font-size:12px;">No saved chats yet.</div>';return;}rows.forEach(c=>{const row=document.createElement('div');row.className='ai-chat-row'+(c.id===aiCurrentChatId?' active':'');row.dataset.id=c.id;const open=document.createElement('button');open.className='ai-chat-open';open.textContent=c.title||'Untitled chat';open.onclick=()=>loadAiChat(c.id);const del=document.createElement('button');del.className='ai-chat-delete';del.textContent='🗑';del.title='Delete chat';del.onclick=e=>{e.stopPropagation();deleteAiChat(c.id,c.title||'this chat');};row.append(open,del);box.appendChild(row);});}
     function renderAiChatListActive(){document.querySelectorAll('.ai-chat-row').forEach(x=>x.classList.toggle('active',x.dataset.id===aiCurrentChatId));}
     async function loadAiChat(id,refresh=false){
@@ -18688,7 +18765,7 @@ function lcCombinedCodeFiles(answer, maxFiles=12) {
           }
           const thumbs=[];for(const a of images){payload.images.push(await fileToDataUrl(a.file));thumbs.push(await imageThumbnail(a.file));if(!alive())return;}
           const um={role:'user',content:userText,images:thumbs,attachments:[...textFiles.map(a=>({name:a.name,text:a.text,size:a.size||new Blob([a.text]).size})),...projectFiles.map(a=>({name:a.name,text:'[Large file indexed locally; selected excerpts used for this request.]',size:a.size}))],timestamp:Date.now()};
-          await saveAiMessage('user',userText,{images:thumbs,attachments:um.attachments},uid,id,job);if(!alive())return;
+          await saveAiMessage('user',userText,{images:thumbs,attachments:um.attachments},uid,id,job);if(!alive())return;window.lcSocialCount?.('ai');
           if(visible())await loadAiChat(id,true);if(!alive())return;job.stage=(textFiles.length||activeProjects.length)?'Reading files and answering…':'Generating answer…';if(visible())aiSyncJobUI();
         {
             const headers=await aiAuthHeaders();if(!alive())return;
@@ -18976,10 +19053,10 @@ function lcToolEnabled(key) {
   if(key==='livechatBrowser')return !impersonating && (isAdminAccount() || lcBrowserEveryone || lcBrowserGrantActive(lcBrowserGrant));
   // Gmail, browser sessions and other linked accounts must not be reachable through Login As.
   if (impersonating && (key==='email' || key==='browser' || key==='watchHistory' || key==='youtube' || key==='htmlRunner')) return false;
-  return key==='youtube' ? true : (isAdminAccount() || lcToolGrants[key] === true);
+  return key==='youtube' ? (isAdminAccount() || lcToolGrants.youtube !== false) : (isAdminAccount() || lcToolGrants[key] === true);
 }
 function lcUpdateYoutubeToolVisibility(){
-  const permitted=lcToolEnabled('youtube');
+  const permitted=lcToolEnabled('youtube');if(!permitted&&document.getElementById('lc-watch-together')?.open)document.getElementById('lc-watch-together').close();
   const panel=document.getElementById('lc-legacy-youtube-section');
   if(panel)panel.classList.toggle('hidden', !permitted || !panel.closest('#lc-youtube-workspace'));if(!permitted)document.getElementById('lc-youtube-workspace')?.classList.add('hidden');
   // Shared YouTube Data API keys are configured centrally. The older personal
@@ -19095,14 +19172,13 @@ async function loadExtraToolGrants(){
       const opts=document.createElement('div');opts.style.cssText='display:flex;gap:10px;flex-wrap:wrap;';
       LC_TOOLS.filter(([key])=>key!=='livechatBrowser').forEach(([key,title])=>{
         const wrap=document.createElement('label');wrap.style.cssText='display:flex;align-items:center;gap:4px;font-size:11px;';
-        const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=isAdmin||grants[uid]?.[key]===true;
+        const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=isAdmin||(key==='youtube'?grants[uid]?.youtube!==false:grants[uid]?.[key]===true);
         checkbox.disabled=isAdmin; checkbox.onchange=async()=>{
           checkbox.disabled=true;
           try{
             if(key==='youtube'){
-              const hdr=await aiAuthHeaders();
-              const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/admin/youtube-grant', {method:'POST',headers:hdr,body:JSON.stringify({uid,enabled:checkbox.checked})});
-              const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'YouTube grant failed.');
+              await db.ref('toolAccess/'+uid+'/youtube').set(checkbox.checked?null:false);
+              if(adminYoutubeGrants){if(!adminYoutubeGrants[uid])adminYoutubeGrants[uid]={};adminYoutubeGrants[uid].youtube=checkbox.checked?null:false;}
             }else await db.ref('toolAccess/'+uid+'/'+key).set(checkbox.checked);
           }catch(e){checkbox.checked=!checkbox.checked;showToast('Could not save tool grant: '+(e?.message||e));}
           checkbox.disabled=false;
@@ -24059,7 +24135,7 @@ let seenUid='',seenMode='';setInterval(()=>{const nextUid=valid()?currentUser.ui
    {title:'Add widgets',desc:'Switch on shortcuts for the tools you like. They appear near the top of your sidebar.',target:'#lc-modern-widget-picker h2',fallback:'#lc-widget-grades-row',button:'Find GradeView',open:()=>window.livechatOpenSettings?.('apps'),scroll:true},
    {title:'GradeView 📊',desc:'In Settings → Apps & Connections, scroll down to Grade Studio and press Open GradeView. This opens your grades, assignments, attendance and what-if scores. No widget is needed.',target:'#lc-app-gradeview-open',fallback:'#lc-app-gradeview-entry',button:'Find YouTube',open:()=>window.livechatOpenSettings?.('apps'),scroll:true},
    {title:'YouTube ▶',desc:'In Settings → Apps & Connections, press Open YouTube to search and watch videos. You can optionally add a sidebar shortcut too.',target:'#lc-app-youtube-entry',fallback:'#lc-modern-widget-picker h2',button:'Find AI',open:()=>window.livechatOpenSettings?.('apps'),scroll:true},
-   {title:'AI Assistant 🤖',desc:'Press Open AI in Apps & Connections or enable the AI widget. Your remaining daily questions appear inside AI.',target:'#lc-app-ai-entry',button:'Finish',open:()=>window.livechatOpenSettings?.('apps'),scroll:true}
+   {title:'AI Assistant 🤖',desc:'Press Open AI in Apps & Connections or enable the AI widget. Your remaining daily questions appear inside AI. The Home button includes optional app switching: enable Ctrl+K or set another shortcut under Home preferences.',target:'#lc-app-ai-entry',button:'Finish',open:()=>window.livechatOpenSettings?.('apps'),scroll:true}
   ];
  }
  function make(){if(root)return;
@@ -25366,20 +25442,21 @@ function lcRenderWordFilter(gid){
  const mins=lcAppNode('input');mins.type='number';mins.min='1';mins.max='1440';mins.value=f.minutes||5;
  const duration=lcAppNode('label','Timeout minutes (1–1440)');duration.append(mins);
  const save=lcAppBtn('Save word filter',async()=>{if(!lcRulesOwner(gid))return;save.disabled=true;try{const value={enabled:enabled.checked,action:action.value,minutes:Math.max(1,Math.min(1440,Math.floor(Number(mins.value)||5))),words:words.value.trim()};await db.ref('groups/'+gid+'/wordFilter').set(value);if(serverData[gid])serverData[gid].wordFilter=value;showToast('Word filter saved.');}catch(e){showToast(e.message);}finally{save.disabled=false;}});
- panel.append(lcAppNode('h3','Auto moderation'),enableLabel,lcAppNode('p','Uses a built-in profanity list plus your own words. Owners are exempt. Text messages and edits only; images and voice are not scanned.'),words,action,duration,save);area.append(panel);
+ panel.append(lcAppNode('h3','Auto moderation'),enableLabel,lcAppNode('p','Uses a built-in profanity list plus your own words. Applies to owners too; owners cannot be timed out by this bot. Text messages and edits only; images and voice are not scanned.'),words,action,duration,save);area.append(panel);
  const spam=serverData[gid]?.spamGuard||{};
  const spamBox=lcAppNode('section');spamBox.style.cssText='padding:10px;margin:12px 0;border:1px solid var(--line,#555);border-radius:10px';
  const spamEnabled=lcAppNode('input');spamEnabled.type='checkbox';spamEnabled.checked=spam.enabled===true;
  const spamLabel=lcAppNode('label','Enable Anti-Spam Bot (7 messages per 10 seconds; repeated messages blocked)');spamLabel.prepend(spamEnabled);
  const spamSave=lcAppBtn('Save Anti-Spam Bot',async()=>{spamSave.disabled=true;try{
-  await db.ref('groups/'+gid+'/spamGuard').set({enabled:spamEnabled.checked});
+  await db.ref('groups/'+gid+'/spamGuard').set({enabled:spamEnabled.checked});if(serverData[gid])serverData[gid].spamGuard={enabled:spamEnabled.checked};
   showToast('Anti-Spam Bot saved.');
  }catch(e){showToast('Anti-Spam Bot could not be saved: '+e.message);}finally{spamSave.disabled=false;}});
  spamBox.append(lcAppNode('h3','Anti-Spam Bot'),spamLabel,lcAppNode('p','Blocks rapid message floods and repeated messages. Works for regular server text messages when enabled.'),spamSave);
- area.append(spamBox);
+ panel.append(spamBox);
 }
 async function lcFilteredSend(gid,msg,key='',edit=false){
- const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/server-filter',{method:'POST',headers:await aiAuthHeaders(),body:JSON.stringify({gid,msg,key,edit})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Word filter unavailable. Try again.');if(!edit&&d.key)lcNotifyPush(gid,d.key);return d;
+ if(impersonating||msg.adminActedByUid)throw Error('Filtered servers do not support posting as another account.');
+ const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/server-filter',{method:'POST',headers:await aiAuthHeaders(),body:JSON.stringify({gid,msg,key,edit})});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Word filter unavailable. Try again.');if(!edit&&d.key){lcNotifyPush(gid,d.key);window.lcSocialCount?.('messages');}return d;
 }
 </script>
 
@@ -25451,8 +25528,7 @@ try{auth.onAuthStateChanged(()=>setTimeout(attach,100));}catch(e){}setInterval((
  function fill(b,r){const c=colorFor(r),n=parseInt(c.slice(1),16),rgb=[n>>16,(n>>8)&255,n&255].map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});b.textContent=r.name;b.style.backgroundColor=c;b.style.color=rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722>.179?'#18130a':'#fff';b.dataset.roleSignature=r.name+'|'+c;}
  function decorate(){
   const active=new Set();
-  const nodes=[...document.querySelectorAll('[data-site-role-uid],[data-lc-live-profile-name],.msg-sender-label[data-sender],[data-site-role-meta]')];
-  for(const id of ['lc-dock-name','my-username-display','lc-mini-name','chat-header-name']){const n=$(id);if(n)nodes.push(n);}
+  const nodes=[...document.querySelectorAll('#lc-members-panel [data-lc-live-profile-name],#lc-members-panel [data-site-role-uid],.m-name-text[data-site-role-uid],.admin-uname[data-site-role-uid],.p-name[data-site-role-uid],[data-site-role-meta]')];
   for(const n of nodes){let uid=n.dataset.siteRoleUid||n.dataset.lcLiveProfileName||n.dataset.sender||n.dataset.siteRoleMeta||'';
    if(n.id==='chat-header-name')uid=currentChatData&&!currentChatData.isGroup?currentChatData.uid:'';
    else if(['lc-dock-name','my-username-display','lc-mini-name'].includes(n.id))uid=own();
@@ -25460,7 +25536,7 @@ try{auth.onAuthStateChanged(()=>setTimeout(attach,100));}catch(e){}setInterval((
    const meta=n.hasAttribute('data-site-role-meta'),inside=meta||n.matches('button,.admin-uname,.reply-quote-name');
    let b=inside?n.querySelector(':scope > .lc-site-role-badge'):n.nextElementSibling;
    if(!b?.classList.contains('lc-site-role-badge'))b=null;
-   const r=roleFor(uid);if(!r){if(b)b.remove();continue;}
+   const r=meta&&uid===own()?null:roleFor(uid);if(!r){if(b)b.remove();continue;}
    if(!b){b=document.createElement('span');b.className='lc-site-role-badge';b.title='Site-wide LiveChat role';if(meta)n.prepend(b);else if(inside)n.append(b);else n.after(b);}
    const sig=r.name+'|'+colorFor(r);if(b.dataset.roleSignature!==sig)fill(b,r);active.add(b);
   }
@@ -25475,6 +25551,95 @@ try{auth.onAuthStateChanged(()=>setTimeout(attach,100));}catch(e){}setInterval((
  window.lcSiteRoles={get:roleFor,edit,refresh:init};setInterval(init,1500);
  new MutationObserver(records=>{if(records.some(r=>!(r.target.nodeType===1&&r.target.closest('.lc-site-role-badge'))&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType!==1||!n.classList.contains('lc-site-role-badge'))))schedule();}).observe(document.body,{childList:true,subtree:true});
  new MutationObserver(schedule).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-site-role-uid','data-site-role-meta','data-lc-live-profile-name','data-sender']});
+})();
+</script>
+<style>
+#lc-server-quick-invite:not(.hidden){display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;padding:0!important;line-height:1;align-self:center;flex-shrink:0}#lc-server-quick-invite span{display:block;line-height:1}
+#lc-local-home{width:min(540px,90vw);max-height:85vh;overflow:auto;border-radius:16px}#lc-local-home .lc-home-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}#lc-local-home button{margin:0;min-height:40px}#lc-local-home input[type=search]{width:100%;box-sizing:border-box;margin:10px 0}#lc-local-home label{display:flex;align-items:center;gap:8px;padding:5px}#lc-local-home label input{width:auto;margin:0}
+</style><script>
+(()=>{
+ const apps=[['ai','AI Assistant',()=>aiCanUse(),()=>openHomeworkAi()],['youtube','YouTube',()=>lcToolEnabled('youtube'),()=>window.livechatOpenYouTube?.()],['games','Games',()=>window.livechatHasGamesAccess?.(),()=>window.openGamesMenu?.()],['grades','Grades',()=>!!window.lcGradeCenter?.open,()=>window.lcGradeCenter.open()],['browser','LiveChat Browser',()=>lcToolEnabled('livechatBrowser'),()=>openLivechatTool('livechatBrowser')],['settings','Settings',()=>true,()=>openAppSettings()],['admin','Admin Hub',()=>isAdminAccount(),()=>openAdminHub()]];
+ function permitted(a){try{return !!currentUser&&!impersonating&&a[2]()}catch{return false}}
+ window.lcHomeApps=()=>apps.filter(permitted);
+})();
+</script>
+<style id="lc-social-v2-css">
+#lc-local-home,#lc-social-stats,#lc-watch-together,#lc-video-player,#lc-health-panel{width:min(740px,91vw);max-height:85dvh;overflow:auto;box-sizing:border-box} .lc-social-card{padding:14px;border-radius:12px;background:var(--card,var(--panel,#202431));border:1px solid var(--line,#8883);margin:8px 0}.lc-social-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.lc-social-grid button{display:flex;flex-direction:column;text-align:left;gap:5px;min-height:82px;white-space:normal}.lc-social-friends{display:flex;gap:12px;overflow:auto}.lc-social-friends button{display:flex;flex-direction:column;align-items:center;min-width:85px;max-width:120px;background:transparent;color:inherit;border:0}.lc-social-friends .list-avatar{width:42px;height:42px;margin:0}.lc-social-muted{font-size:12px;opacity:.78}.lc-social-badge{font-size:13px;padding:10px;border-radius:10px;border:1px solid #8885}.lc-social-badge.earned{border-color:#d4af37}.lc-social-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.lc-social-toolbar button{width:auto;margin:0}.lc-social-card h4{margin:0 0 8px}.lc-social-card p{margin:6px 0}.lc-social-video{width:100%;max-height:58vh;background:#000;border:0;aspect-ratio:16/9}.lc-social-video[hidden]{display:none}.lc-social-card input[type=text],.lc-social-card input[type=url]{width:100%;box-sizing:border-box}.lc-anon-poll button{width:100%;margin:4px 0;text-align:left;white-space:normal}.lc-social-card .lc-social-muted{display:block}.lc-social-card button:disabled{opacity:.55}@media(max-width:450px){.lc-social-grid{grid-template-columns:1fr}.lc-social-friends button{min-width:70px}}
+</style>
+<script id="lc-social-v2">
+(()=>{
+ const $=id=>document.getElementById(id), el=(tag,t,c)=>lcAppNode(tag,t,c), btn=(t,f)=>lcAppBtn(t,f), uid=()=>!impersonating&&currentUser?.uid&&currentUser.uid===auth?.currentUser?.uid?currentUser.uid:'', valid=u=>!!u&&uid()===u;
+ const get=(k,f)=>{try{return JSON.parse(localStorage.getItem('lc-social:'+uid()+':'+k)||'null')??f}catch{return f}}, set=(k,v)=>{try{localStorage.setItem('lc-social:'+uid()+':'+k,JSON.stringify(v))}catch{}};
+ const openDialog=(id,title)=>{if(!uid()||$(id))return null;const d=lcAppDialog(title);d.id=id;return d};
+ function section(title){const e=el('section',undefined,'lc-social-card');e.append(el('h4',title));return e}
+ function close(d){d.append(btn('Close',()=>d.close()))}
+ function openHome(switcher=false){const u=uid(),d=openDialog('lc-local-home',switcher?'Quick app switcher':'Your LiveChat home');if(!d)return;const pref={layout:'dashboard',auto:false,shortcut:false,key:'k',hidden:[],...get('preferences',{})};if(!Array.isArray(pref.hidden))pref.hidden=[];const grid=el('div'),search=el('input');search.type='search';search.placeholder='Find an app…';search.setAttribute('aria-label','Find an app');const apps=()=>[...(window.lcHomeApps?.()||[]),['watch','Watch Together',()=>lcToolEnabled('youtube'),()=>window.lcOpenWatchTogether()],['video','Video player',()=>true,()=>window.lcVideoPlayer()],['stats','Personal statistics & badges',()=>true,()=>window.lcOpenSocialStats()],['poll','Create a poll',()=>!!currentChatData,()=>window.lcOpenSocialPoll()]].filter(a=>{try{return a[2]()}catch{return false}});
+ const run=f=>{if(!valid(u))return d.close();d.close();f()};
+ const draw=()=>{grid.replaceChildren();if(!valid(u))return d.close();const q=search.value.trim().toLowerCase();if(!switcher&&!q&&pref.layout==='dashboard'){
+ const online=section('Friends online'),row=el('div',undefined,'lc-social-friends');let count=0;for(const id of Object.keys(myFriendsData||{})){if(visibleStatus(id)==='offline'||blockedData?.[id])continue;if(count++>=12)break;const name=displayNameFor(id,myFriendsData[id]),b=btn('',()=>run(()=>openChat(id,myFriendsData[id]))),av=el('div',undefined,'list-avatar');paintAvatar(av,id,name);b.append(av,el('span',name),el('small',visibleStatus(id)==='idle'?'● Idle':'● Online'));row.append(b)}online.append(count?row:el('p','No friends online right now.'));grid.append(online);
+ const cards=el('div',undefined,'lc-social-grid');const num=Object.values(unreadData||{}).filter(v=>Number(v)>0).length;const card=(title,sub,f)=>{const b=btn(title,()=>run(f));b.append(el('small',sub,'lc-social-muted'));cards.append(b)};
+ card('💬 Messages',num+' unread conversation'+(num===1?'':'s'),()=>{const id=Object.keys(unreadData||{}).find(k=>Number(unreadData[k])>0);if(id&&serverData[id])openGroupChat(id,serverData[id].name||'Server');else if(id){const other=Object.keys(myFriendsData||{}).find(k=>chatIdFor(k)===id);if(other)openChat(other,myFriendsData[other]);}});card('📞 Active calls',currentCall||gcState?'Call in progress':'Open a conversation to call',()=>{if(currentCall)maximizeCall();else if(gcState&&typeof maximizeGroupCall==='function')maximizeGroupCall();else showToast('Open a friend or server to start a call.');});if(window.livechatHasGamesAccess?.())card('🎮 Games','Continue playing',()=>window.openGamesMenu?.());if(aiCanUse())card('✦ AI','Continue your last chat',()=>openHomeworkAi());grid.append(cards);
+ if(window.livechatHasGamesAccess?.()){const rec=section('Recently played'),recent=get('recentGames',[]);for(const title of Array.isArray(recent)?recent.slice(0,6):[])rec.append(btn('🎮 '+title,()=>run(()=>{const g=[...GAMES.map(g=>({...g,builtinId:builtinKey(g)})),...Object.entries(customGamesMap||{}).map(([id,g])=>({...g,customId:id})),...Object.entries(sharedGamesMap||{}).map(([id,g])=>({...g,sharedId:id})),...(localAllowed()&&localGameUid===localUid()?localGameRows.map(g=>({...g,localFile:true})):[])].find(g=>g.title===title&&!g.hidden&&!g.deleting&&!g.deleted&&(!g.builtinId||disabledBuiltins[g.builtinId]!==true)&&(!g.customId||approvedGameUrl(g.url)));if(g&&window.livechatHasGamesAccess?.())launchGame(g);else window.openGamesMenu?.()})));if(!recent.length)rec.append(el('p','Your recent games will appear here.','lc-social-muted'));grid.append(rec)} }
+ const shortcuts=section(switcher?'Apps':'Your shortcuts'),list=el('div',undefined,'lc-social-grid');for(const a of apps())if((switcher||!pref.hidden.includes(a[0]))&&a[1].toLowerCase().includes(q))list.append(btn(a[1],()=>{if(a[2]())run(a[3])}));if(!list.children.length)list.append(el('p','No matching apps.'));shortcuts.append(list);grid.append(shortcuts)};
+ if(!switcher){const settings=el('details',undefined,'lc-social-card');settings.append(el('summary','Home preferences & keyboard shortcut'));const label=(t,control)=>{const l=el('label');l.append(control,document.createTextNode(' '+t));settings.append(l)};const auto=el('input');auto.type='checkbox';auto.checked=pref.auto;auto.onchange=()=>{pref.auto=auto.checked;set('preferences',pref)};label('Open Home after signing in',auto);const layout=el('select');for(const [k,t] of [['dashboard','Dashboard (default)'],['shortcuts','Shortcuts only']]){const o=el('option',t);o.value=k;layout.append(o)}layout.value=pref.layout;layout.onchange=()=>{pref.layout=layout.value;set('preferences',pref);draw()};settings.append(layout);const on=el('input');on.type='checkbox';on.checked=pref.shortcut;on.onchange=()=>{pref.shortcut=on.checked;set('preferences',pref)};label('Enable quick app switcher (off by default)',on);const key=el('select');for(const k of ['k','j','u','y','m','b','g']){const o=el('option','Ctrl / Cmd + '+k.toUpperCase());o.value=k;key.append(o)}key.value=pref.key;key.onchange=()=>{pref.key=key.value;set('preferences',pref)};settings.append(key,el('p','Shortcut works outside text fields and dialogs.','lc-social-muted'));for(const a of apps()){const cb=el('input');cb.type='checkbox';cb.checked=!pref.hidden.includes(a[0]);cb.onchange=()=>{pref.hidden=cb.checked?pref.hidden.filter(x=>x!==a[0]):[...pref.hidden,a[0]];set('preferences',pref);draw()};label('Show '+a[1],cb)}d.append(search,grid,settings)}else d.append(search,grid);search.oninput=draw;close(d);draw();d.showModal();if(switcher)search.focus()}
+ window.lcLocalHome=openHome;const home=btn('⌂ Home',()=>openHome());home.className='sound-toggle-btn';home.title='LiveChat Home';document.querySelector('.header-actions')?.prepend(home);
+ document.addEventListener('keydown',e=>{if(!uid()||e.repeat||e.altKey||e.shiftKey||!(e.ctrlKey||e.metaKey)||document.querySelector('dialog[open]')||e.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;const p=get('preferences',{});if(p.shortcut===true&&e.key.toLowerCase()===(p.key||'k')){e.preventDefault();openHome(true)}});
+ window.lcMaybeOpenHome=()=>{const u=uid();if(!u||!get('preferences',{}).auto)return;setTimeout(()=>{if(valid(u)&&!document.querySelector('dialog[open]')&&$('lc-welcome-tour')?.hidden!==false)openHome()},1100)};
+ window.lcRecentGame=title=>{if(!uid()||!title)return;const old=get('recentGames',[]);set('recentGames',[title,...(Array.isArray(old)?old:[]).filter(x=>x!==title)].slice(0,8))};
+ // The stats counters are private, cosmetic, and cumulative per installation. Max merges avoid double-counting retries.
+ let statsTimer=0,statsUid='',lastVideo='',lastVideoAt=0;const metrics=['messages','videos','ai'];
+ function statsLocal(){const raw=get('stats',{});return Object.fromEntries(metrics.map(k=>[k,Math.max(0,Math.min(100000000,Math.floor(Number(raw[k])||0)))]))}
+ async function sync(u){if(!valid(u))return;const device=deviceToKey(getDeviceId());if(device==='device-unavailable')return;const local=statsLocal(),ref=db.ref('lcPersonalStats/'+u+'/'+device);if(!Object.values(local).some(Boolean))return;await ref.transaction(old=>Object.fromEntries(metrics.map(k=>[k,Math.max(Number(old?.[k])||0,local[k])])));}
+ window.lcSocialCount=(k,id)=>{const u=uid();if(!u||!metrics.includes(k))return;if(k==='videos'){if(id===lastVideo&&Date.now()-lastVideoAt<10000)return;lastVideo=id;lastVideoAt=Date.now()}const v=statsLocal();v[k]=Math.min(100000000,v[k]+1);set('stats',v);if(statsTimer&&statsUid!==u){clearTimeout(statsTimer);statsTimer=0}if(!statsTimer){statsUid=u;statsTimer=setTimeout(()=>{statsTimer=0;sync(u).catch(()=>{})},60000)}};
+ window.lcOpenSocialStats=async()=>{const u=uid(),d=openDialog('lc-social-stats','Your statistics & achievements');if(!d)return;const box=el('div');box.append(el('p','Loading private account counters…'));d.append(box);close(d);d.showModal();let totals=statsLocal(),synced=false,created=0;try{await sync(u);const [snap,age]=await Promise.all([db.ref('lcPersonalStats/'+u).once('value'),db.ref('users/'+u+'/createdAt').once('value')]);if(!valid(u)||!d.open)return;const rows=snap.val()||{},device=deviceToKey(getDeviceId());totals=Object.fromEntries(metrics.map(k=>[k,Object.entries(rows).filter(([id])=>id!==device).reduce((n,[id,v])=>n+(Number(v?.[k])||0),Math.max(Number(rows[device]?.[k])||0,statsLocal()[k]))]));created=Number(age.val())||0;synced=true}catch{}if(!valid(u)||!d.open)return;box.replaceChildren();const stats=section('Personal statistics');for(const [label,n] of [['Messages sent since update',totals.messages],['YouTube playback starts since update',totals.videos],['AI prompts saved since update',totals.ai],['Current friends',Object.keys(myFriendsData||{}).length],['Current servers',Object.keys(myGroupsData||{}).length]])stats.append(el('p',label+': '+n.toLocaleString()));stats.append(el('p',synced?'Private account totals, synced from devices that have saved their counters. Older activity is not reconstructed.':'Cloud counters unavailable; showing this device only.','lc-social-muted'));box.append(stats);const a=section('Achievements'),g=el('div',undefined,'lc-social-grid');for(const [name,goal,progress] of [['First message',1,totals.messages],['Conversation starter',100,totals.messages],['Chat veteran',1000,totals.messages],['Social circle',10,Object.keys(myFriendsData||{}).length],['Community explorer',5,Object.keys(myGroupsData||{}).length],['Video fan',25,totals.videos],['Curious mind',25,totals.ai],['One month anniversary',30,created?Math.floor((Date.now()-created)/86400000):0],['One year anniversary',365,created?Math.floor((Date.now()-created)/86400000):0]]){const earned=progress>=goal,b=el('div',undefined,'lc-social-badge'+(earned?' earned':''));b.append(el('strong',(earned?'🏅 ':'🔒 ')+name),el('p',Math.min(goal,progress)+' / '+goal));g.append(b)}a.append(g,el('p','Achievements are cosmetic and based on the available counters; they never grant privileges.','lc-social-muted'));box.append(a)};
+ window.lcSocialProfileButton=()=>{if($('lc-social-profile-btn'))return;const b=btn('🏅 Statistics & achievements',()=>{closeProfileModal();window.lcOpenSocialStats()});b.id='lc-social-profile-btn';$('profile-name-label')?.after(b)};
+ window.lcVideoPlayer=(source,title)=>{const u=uid(),d=openDialog('lc-video-player','Video player');if(!d)return;const video=el('video',undefined,'lc-social-video');video.controls=true;video.playsInline=true;video.preload='metadata';let object='';const status=el('p','Choose a local video file or play a compatible HTTPS video URL. Nothing is uploaded.','lc-social-muted');const load=raw=>{try{const url=new URL(raw,location.href);if(!(url.protocol==='https:'||url.protocol==='blob:'||/^data:video\/(mp4|webm|ogg|quicktime|x-m4v);base64,/i.test(raw)))throw Error('Choose a supported video source.');video.src=raw;video.load();status.textContent='Press play to start.'}catch(e){status.textContent=e.message}};const file=el('input');file.type='file';file.accept='video/*';file.onchange=()=>{if(object)URL.revokeObjectURL(object);if(file.files[0]){object=URL.createObjectURL(file.files[0]);load(object)}};const url=el('input');url.type='url';url.placeholder='https://…/video.mp4';d.append(video,status,file,url,btn('Open URL',()=>load(url.value.trim())));if(title)d.append(el('p',title));if(source)load(source);video.onerror=()=>status.textContent='This video could not be played by your browser.';close(d);d.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load();if(object)URL.revokeObjectURL(object)});d.showModal()};
+ window.lcPollExtras=type=>{const old=$('lc-poll-extras');old?.remove();if(type!=='poll')return;const x=el('div',undefined,'lc-social-card');x.id='lc-poll-extras';const cb=el('input');cb.type='checkbox';cb.id='lc-poll-anon';const l=el('label');l.append(cb,document.createTextNode(' Anonymous voting (other participants cannot see your identity)'));const end=el('select');end.id='lc-poll-duration';for(const [v,t] of [['0','No deadline'],['1','1 hour'],['24','24 hours'],['168','7 days'],['720','30 days']]){const o=el('option',t);o.value=v;end.append(o)}x.append(l,el('p','Voting deadline'),end);$('items-section')?.after(x)};
+ window.lcPollOptions=()=>{const out={},hours=Number($('lc-poll-duration')?.value)||0;if($('lc-poll-anon')?.checked)out.anonymous=true;if(hours)out.pollEndsAt=Math.floor(presenceNow()+hours*3600000-5000);return out};
+ window.lcOpenSocialPoll=()=>{if(!uid()||!currentChatData)return showToast('Open a conversation first.');if(currentChatData.isGroup&&!lcCanRunServerCommand(currentChatData.groupId,'insert'))return showToast('Your server role cannot create polls.');pollEditorGroupId=currentChatData.chatId;openInsertEditor('poll')};
+ window.lcAnonymousPollCard=(msg,key)=>{const card=cardBase(msg,'📊','Anonymous poll'),u=uid(),gid=currentChatData?.chatId,wrap=el('div',undefined,'lc-anon-poll'),status=el('p','Results are private until you request them.','lc-social-muted');let busy=false;const choices=(msg.choices||[]).slice(0,10);const buttons=choices.map((text,i)=>btn(text,()=>request('vote',i)));const refresh=btn('Refresh results',()=>request('read'));const request=async(op,choice)=>{if(busy||!valid(u)||currentChatData?.chatId!==gid)return;busy=true;for(const b of buttons)b.disabled=true;refresh.disabled=true;try{const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/private-poll',{method:'POST',headers:await aiAuthHeaders(),body:JSON.stringify({op,gid,key,choice})});const data=await r.json();if(!r.ok)throw Error(data.error||'Poll unavailable');if(!valid(u)||!card.isConnected)return;const total=data.counts.reduce((a,b)=>a+b,0);buttons.forEach((b,i)=>{b.textContent=(data.mine===i?'✓ ':'')+choices[i]+' · '+data.counts[i]+(total?' ('+Math.round(data.counts[i]/total*100)+'%)':'');b.disabled=data.closed});status.textContent=total+' votes'+(data.closed?' · Closed':' · Anonymous to other participants');}catch(e){status.textContent=e.message;buttons.forEach(b=>b.disabled=!!msg.pollEndsAt&&msg.pollEndsAt<=presenceNow())}finally{busy=false;refresh.disabled=false}};buttons.forEach(b=>{b.disabled=!!msg.pollEndsAt&&msg.pollEndsAt<=presenceNow();wrap.append(b)});if(msg.pollEndsAt)wrap.append(el('p','Closes '+new Date(msg.pollEndsAt).toLocaleString(),'lc-social-muted'));wrap.append(refresh,status);card.append(wrap);return card};
+ window.lcHealthButton=()=>{if($('lc-health-button'))return;const b=btn('System health & diagnostics',()=>window.lcOpenHealth());b.id='lc-health-button';$('admin-account-metrics-note')?.after(b)};
+ window.lcOpenHealth=()=>{if(!isAdminAccount())return;const u=uid(),d=openDialog('lc-health-panel','System health');if(!d)return;const box=section('Checks on demand');const run=async()=>{if(!valid(u)||!isAdminAccount())return;box.replaceChildren(el('h4','Checks on demand'),el('p','Checking…'));const rows=[];try{const a=await db.ref('.info/connected').once('value');rows.push('Firebase connection: '+(a.val()?'connected':'offline'))}catch{rows.push('Firebase connection: unavailable')}try{const h=await aiAuthHeaders();delete h['Content-Type'];const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/compat/status',{headers:h,cache:'no-store'});const a=await r.json();rows.push('Worker authentication and profile lookup: '+(r.ok&&a.database?'passed':'failed'))}catch{rows.push('Worker: unavailable')}if(!valid(u)||!d.open)return;box.replaceChildren(el('h4','Checks on demand'),...rows.map(t=>el('p',t)),el('p','YouTube quota, Firebase billable downloads and actual proxy website compatibility are not measured by this check. Use the provider dashboards for actual limits.','lc-social-muted'))};d.append(box,btn('Run checks',run));close(d);d.showModal();run()};
+ // Watch Together: official YouTube embed, one compact room per chat; subscribe only while open.
+ window.lcOpenWatchTogether=()=>{const u=uid(),chat=currentChatData;if(!u||!lcToolEnabled('youtube'))return showToast('YouTube access is unavailable.');if(!chat||chat.adminOverride)return showToast('Open a friend conversation or server first.');const gid=chat.chatId,d=openDialog('lc-watch-together','Watch Together');if(!d)return;const ref=db.ref('lcWatchRooms/'+gid),note=el('p','Checking the room…','lc-social-muted'),url=el('input');url.type='url';url.placeholder='Paste a YouTube video URL';const stage=el('div'),toolbar=el('div',undefined,'lc-social-toolbar');let room=null,player=null,iframe=null,video='',ready=false,allowed=false,expiry=0,dead=false,loading=false;
+ const still=()=>!dead&&valid(u)&&lcToolEnabled('youtube')&&currentChatData?.chatId===gid;const destroy=()=>{ready=false;video='';try{player?.destroy()}catch{}player=null;iframe?.remove();iframe=null;stage.replaceChildren()};
+ const position=()=>Math.max(0,Math.min(86400,(Number(room?.position)||0)+(room?.playing?Math.max(0,presenceNow()-room.at)/1000:0)));
+ const apply=()=>{if(!still()||!ready||!player||!room||room.expiresAt<=presenceNow())return;try{const target=position();if(Math.abs((player.getCurrentTime()||0)-target)>1.5)player.seekTo(target,true);if(room.playing)player.playVideo();else player.pauseVideo()}catch{}};
+ const mount=()=>{if(!still()||!room||!allowed)return;if(video===room.video&&iframe){apply();return}destroy();video=room.video;const id=video;iframe=el('iframe',undefined,'lc-social-video');iframe.title='YouTube Watch Together';iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';iframe.allowFullscreen=true;iframe.referrerPolicy='strict-origin-when-cross-origin';iframe.src='https://www.youtube.com/embed/'+id+'?enablejsapi=1&origin='+encodeURIComponent(location.origin)+'&playsinline=1&start='+Math.floor(position());stage.append(iframe);const frame=iframe;whenYouTubeApiReady(failed=>{if(!still()||iframe!==frame)return;if(failed){note.textContent='YouTube sync API unavailable. Try again later.';return}try{player=new YT.Player(frame,{events:{onReady:()=>{if(!still()||iframe!==frame)return;ready=true;apply()},onError:()=>{if(iframe===frame)note.textContent='YouTube could not play this video here.'}}})}catch{note.textContent='YouTube player unavailable.'}})};
+ const publish=async(playing)=>{if(!still()||!room||room.host!==u||!ready||loading)return;loading=true;try{const seconds=Math.max(0,Math.min(86400,Number(player.getCurrentTime())||0));await ref.update({playing,position:seconds,at:firebase.database.ServerValue.TIMESTAMP});}catch(e){note.textContent=e.message}finally{loading=false}};
+ const start=btn('Start room',async()=>{if(!still()||loading)return;const id=youtubeInfo(url.value.trim())?.id;if(!id||!/^[A-Za-z0-9_-]{11}$/.test(id))return showToast('Enter a valid YouTube video link.');loading=true;try{const result=await ref.transaction(v=>v&&v.expiresAt>presenceNow()?undefined:{host:u,video:id,playing:false,position:0,at:firebase.database.ServerValue.TIMESTAMP,expiresAt:Math.floor(presenceNow()+7190000)});if(!result.committed)note.textContent='Someone already has a room in this conversation.';else{allowed=true;mount();}}catch(e){note.textContent=e.message}finally{loading=false}});
+ const join=btn('Join / enable player',()=>{allowed=true;mount();apply()});const play=btn('Sync play',()=>publish(true)),pause=btn('Sync pause / seek',()=>publish(false)),resync=btn('Resync my player',()=>{allowed=true;mount();apply()}),invite=btn('Invite conversation',async()=>{if(!still()||!room)return;try{await pushChatMessage(gid,{sender:u,senderName:myUsername,type:'text',text:'Watch Together — open Home → Watch Together in this conversation to join.',status:'sent',timestamp:firebase.database.ServerValue.TIMESTAMP});showToast('Watch invitation sent.')}catch(e){showToast(e.message)}}),end=btn('End room',async()=>{if(!still()||room?.host!==u)return;try{await ref.remove()}catch(e){note.textContent=e.message}});
+ const update=snap=>{if(!still()){d.close();return}room=snap.val();clearTimeout(expiry);const active=room&&room.expiresAt>presenceNow(),host=active&&room.host===u;start.hidden=!!active;url.hidden=!!active;join.hidden=!active;play.hidden=pause.hidden=end.hidden=!host;resync.hidden=invite.hidden=!active;if(!active){destroy();note.textContent='No active room. Paste a YouTube link to start one.';return}note.textContent=host?'You host this room. Use Sync play or Sync pause / seek to send your position to everyone.':'A watch room is available. Join to synchronize with the host.';if(allowed)mount();expiry=setTimeout(()=>{if(d.open){room=null;destroy();note.textContent='Room expired. Reopen to start a new room.';start.hidden=url.hidden=false;join.hidden=play.hidden=pause.hidden=end.hidden=resync.hidden=invite.hidden=true}},Math.max(0,room.expiresAt-presenceNow()+100));};
+ toolbar.append(start,join,play,pause,resync,invite,end);for(const b of [join,play,pause,resync,invite,end])b.hidden=true;d.append(note,url,stage,toolbar,el('p','Uses the official YouTube player. No video is rehosted. Playback may need a click due to browser autoplay restrictions; host sync controls send updates only when used.','lc-social-muted'));close(d);d.addEventListener('close',()=>{dead=true;clearTimeout(expiry);clearInterval(guard);ref.off('value',update);destroy()});d.showModal();ref.on('value',update,e=>{note.textContent='Room unavailable: '+e.message;destroy()});const guard=setInterval(()=>{if(!still())d.close()},1500)};
+ // Access from chat without adding a persistent subscription.
+ const watchButton=btn('▶',()=>window.lcOpenWatchTogether());watchButton.className='call-header-btn';watchButton.title='Watch Together';watchButton.setAttribute('aria-label','Watch Together');const pollButton=btn('📊',()=>window.lcOpenSocialPoll());pollButton.className='call-header-btn';pollButton.title='Create poll';pollButton.setAttribute('aria-label','Create poll');const action=btn('⋯',()=>{if(!uid()||!currentChatData)return showToast('Open a conversation first.');const d=openDialog('lc-chat-social-actions','Conversation tools');if(!d)return;if(lcToolEnabled('youtube'))d.append(btn('Watch Together',()=>{d.close();window.lcOpenWatchTogether()}));d.append(btn('Create a poll',()=>{d.close();window.lcOpenSocialPoll()}),btn('Video player',()=>{d.close();window.lcVideoPlayer()}));close(d);d.showModal()});action.className='call-header-btn';action.title='Conversation tools';action.setAttribute('aria-label','Conversation tools');$('chat-header')?.append(action);
+ // Close private windows on account changes; do not leave media or listeners running.
+ auth?.onAuthStateChanged(()=>{for(const id of ['lc-local-home','lc-social-stats','lc-watch-together','lc-video-player','lc-health-panel','lc-chat-social-actions'])if($(id)?.open)$(id).close()});
+})();
+</script>
+
+<script id="lc-friend-streak-ui">
+(()=>{
+ const me=()=>!impersonating&&currentUser?.uid&&currentUser.uid===auth?.currentUser?.uid?currentUser.uid:'',day=()=>Math.floor(Date.now()/86400000),cache=new Map(),pending=new Set();let ref=null,cb=null,owner='';const label=document.createElement('span');label.id='lc-friend-streak';label.hidden=true;label.style.cssText='font-size:12px;white-space:nowrap;margin:0 4px';document.getElementById('chat-header-name')?.after(label);
+ const length=s=>s&&Number(s.lastComplete)>=day()-1?Math.max(0,Number(s.length)||0):0;
+ function render(node,s){const n=length(s);node.hidden=n<10;if(n>=10){node.textContent='🔥 '+n;node.title=n+' consecutive UTC days with messages from both friends';node.style.color=n>=100?'#a52a19':n>=50?'#c23e13':n>=25?'#e76116':'#f59e0b';node.style.filter='brightness('+Math.max(.58,1-Math.min(n,150)/350)+')';}}
+ function cleanup(){if(ref&&cb)ref.off('value',cb);ref=cb=null;label.hidden=true;}
+ function clearForAccount(){const u=me();if(u!==owner){cleanup();cache.clear();pending.clear();owner=u;}return u;}
+ window.lcShowStreak=gid=>{const u=clearForAccount();cleanup();if(!u||!gid||gid.startsWith('group_'))return;ref=db.ref('lcFriendStreaks/'+gid);cb=snap=>{if(me()!==u||currentChatData?.chatId!==gid){cleanup();return}const state=snap.val();cache.set(gid,state);render(label,state);const row=document.querySelector('#friends-list [data-friend-uid="'+CSS.escape(currentChatData.uid)+'"] .lc-sidebar-name');if(row)window.lcDecorateStreak(row,gid);};ref.on('value',cb,()=>{label.hidden=true})};
+ window.lcDecorateStreak=(node,gid)=>{if(!clearForAccount())return;let badge=node.nextElementSibling;if(!badge?.classList.contains('lc-streak-row')){badge=document.createElement('span');badge.className='lc-streak-row';badge.style.cssText='font-size:11px;white-space:nowrap;margin-left:3px';node.after(badge);}render(badge,cache.get(gid))};
+ window.lcRecordStreak=async(gid,key)=>{const u=clearForAccount();if(!u||!gid||!key)return;const eventDay=day(),storage='lc-streak-day:'+u+':'+gid,token=u+':'+gid+':'+eventDay;try{if(localStorage.getItem(storage)===String(eventDay))return}catch{}if(pending.has(token))return;pending.add(token);try{const r=await fetch(AI_WORKER_URL.replace(/\/$/,'')+'/friend-streak',{method:'POST',headers:await aiAuthHeaders(),body:JSON.stringify({gid,key})});if(!r.ok)return;const v=await r.json();if(me()!==u)return;try{if(day()===eventDay)localStorage.setItem(storage,String(eventDay))}catch{}cache.set(gid,v.state);if(currentChatData?.chatId===gid)render(label,v.state)}catch{}finally{pending.delete(token)}};
+ auth?.onAuthStateChanged(()=>{cleanup();cache.clear();pending.clear();owner=''});
+})();
+</script>
+<script id="lc-call-soundboard">
+(()=>{
+ let ref=null,key='',handler=null,ctx=null,own='',last=0,seen=new Map(),soundsEnabled=false,playing=false;const uid=()=>!impersonating&&currentUser?.uid&&currentUser.uid===auth?.currentUser?.uid?currentUser.uid:'';const path=()=>{const u=uid();if(!u)return '';if(gcState?.localStream&&!gcState._monitor)return 'lcCallSounds/group/'+gcState.groupId+'/'+gcState.callId;if(currentCall&&isPcConnected())return 'lcCallSounds/direct/'+(currentCall.role==='caller'?currentCall.peerUid:u)+'/'+currentCall.callId;return ''};
+ async function play(t){if(!ctx||!soundsEnabled||playing)return;try{if(ctx.state==='suspended')await ctx.resume();if(!soundsEnabled||playing)return;playing=true;const o=ctx.createOscillator(),g=ctx.createGain(),a=ctx.currentTime,d=Math.min(.6,Math.max(.08,t.duration/1000));o.type=t.wave==='triangle'?'triangle':'sine';o.frequency.value=Math.max(180,Math.min(1100,t.freq));g.gain.setValueAtTime(.001,a);g.gain.linearRampToValueAtTime(.07,a+.025);g.gain.exponentialRampToValueAtTime(.001,a+d);o.connect(g);g.connect(ctx.destination);o.onended=()=>{playing=false;o.disconnect();g.disconnect()};o.start(a);o.stop(a+d+.02)}catch{playing=false}}
+ function detach(closeDialog=true){if(ref&&handler){ref.off('child_added',handler);ref.off('child_changed',handler);if(own)ref.child(own).remove().catch(()=>{})}ref=handler=null;key=own='';seen.clear();last=0;if(closeDialog&&document.getElementById('lc-call-sound-dialog')?.open)document.getElementById('lc-call-sound-dialog').close();}
+ function attach(){const k=path(),u=uid();if(!k||!soundsEnabled)return;if(k===key&&u===own)return;detach(false);key=k;own=u;ref=db.ref(k);handler=s=>{if(path()!==key||!soundsEnabled)return;const t=s.val(),id=s.key;if(!t||id===own||blockedData?.[id]||!Number.isFinite(t.at)||Math.abs(presenceNow()-t.at)>2500||(seen.has(id)&&t.at-seen.get(id)<3000)||!Number.isFinite(t.freq)||!Number.isFinite(t.duration))return;seen.set(id,t.at);play(t)};ref.on('child_added',handler,()=>{});ref.on('child_changed',handler,()=>{});}
+ window.lcSoundboardAttach=attach;window.lcSoundboardDetach=detach;
+ function open(){if(!path())return showToast('Connect to a call first.');if(document.getElementById('lc-call-sound-dialog'))return;const d=lcAppDialog('Call soundboard');d.id='lc-call-sound-dialog';const note=lcAppNode('p','Turn on soundboard audio to hear sounds. Other participants must opt in. Sounds play separately from microphone audio.');const toggle=lcAppBtn(soundsEnabled?'Disable soundboard audio':'Enable soundboard audio',async()=>{try{if(soundsEnabled){soundsEnabled=false;detach(false);toggle.textContent='Enable soundboard audio';note.textContent='Soundboard audio disabled.';return;}ctx??=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();soundsEnabled=true;attach();toggle.textContent='Disable soundboard audio';note.textContent='Enabled for this browser session.'}catch(e){note.textContent='Audio unavailable: '+e.message}});const freq=lcAppNode('input');freq.type='range';freq.min=180;freq.max=1100;freq.value=520;const duration=lcAppNode('input');duration.type='range';duration.min=80;duration.max=600;duration.value=250;const send=async(f,dur,w)=>{if(!soundsEnabled||!path()||!ref||path()!==key)return showToast('Enable soundboard audio first.');if(Date.now()-last<3200)return showToast('Wait a few seconds between sounds.');last=Date.now();try{await ref.child(own).set({freq:Number(f),duration:Number(dur),wave:w,at:firebase.database.ServerValue.TIMESTAMP});play({freq:Number(f),duration:Number(dur),wave:w});note.textContent='Sound sent to opted-in participants.'}catch(e){note.textContent='Sound not sent: '+e.message}};d.append(note,toggle,lcAppBtn('Chime',()=>send(880,220,'sine')),lcAppBtn('Game blip',()=>send(660,120,'triangle')),lcAppBtn('Low boop',()=>send(260,220,'sine')),lcAppNode('label','Custom pitch'),freq,lcAppNode('label','Custom length'),duration,lcAppBtn('Play custom tone',()=>send(freq.value,duration.value,'sine')),lcAppBtn('Close',()=>d.close()));d.showModal()};
+ for(const id of ['mute-btn','gc-mute-btn']){const b=lcAppBtn('♫',open);b.className='call-ctrl-btn';b.title='Optional call soundboard';document.getElementById(id)?.after(b)}auth?.onAuthStateChanged(()=>{soundsEnabled=false;detach();if(ctx){ctx.close().catch(()=>{});ctx=null}});
 })();
 </script>
 </body>
